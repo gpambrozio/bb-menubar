@@ -69,7 +69,7 @@ into `BBIconCore` instead.
 
 ## Critical rules
 
-- **`/api/v1` and `/ws` are unsupported surfaces, pinned to bb 0.49.0.** They are bb
+- **`/api/v1` and `/ws` are unsupported surfaces, pinned to bb 0.51.0.** They are bb
   internals, not the Plugin SDK, and bb may change them in any release. Decoding is lenient
   (unknown fields ignored, unknown status reads as idle, one bad row is dropped and named),
   and every other break must name itself in the menu: HTTP 401/403 says bb now requires
@@ -83,13 +83,16 @@ into `BBIconCore` instead.
   named, never guessed around. When bb Icon goes quiet after a bb update, that is a bug here, not an
   acceptable failure mode.
 - **The unread rule, the list order, and the running test are copied from bb, not invented.** Unread
-  is `(lastReadAt ?? 0) < latestAttentionAt`, the negation of bb 0.49.0's own read test
+  is `(lastReadAt ?? 0) < latestAttentionAt`, the negation of bb 0.51.0's own read test
   (`(e.lastReadAt??0)>=e.latestAttentionAt`). Rows within a section sort as bb's
   `compareStandardThreads` does: `active` threads first, by `createdAt` descending; every
-  other thread by `latestAttentionAt` descending, then `createdAt` descending; `id`
-  ascending last. Working mixes `active` with other statuses, so the first step matters.
+  other thread by its sort time descending, then `createdAt` descending; `id` ascending
+  last. A root's sort time is `latestAttentionAt`; a child's (`parentThreadId` set) is
+  `max(latestAttentionAt, statusChangedAt)`, bb 0.51.0's `latestSortActivityAt`. bb never
+  compares a child with a root, but bb Icon's sections mix them, so each row keeps its own
+  level's key. Working mixes `active` with other statuses, so the first step matters.
   A Working thread whose `runtime.displayStatus` is `waiting-for-host` (its machine is
-  offline) is not running, as bb 0.49.0's `RUNNING_RUNTIME_STATUSES` says: it
+  offline) is not running, as bb 0.51.0's `RUNNING_RUNTIME_STATUSES` says: it
   keeps its Working row, marked `machine offline`, but draws the Working glyph only through
   background activity. All three live in `Tray/Bucket.swift`. If bb changes any of them,
   copy the new one from its bundle or sources and cite it; do not improve on it.
@@ -121,7 +124,7 @@ into `BBIconCore` instead.
   exactly the spec's "Say what Paseo Icon says" table. The bucket mapping is the one place
   this app derives state; keep it a single pure function with its table test.
 - **`delivered` counts every `/ws` client, bb Icon's own included.** The open endpoint
-  answers `{"delivered": N}`, and bb 0.49.0 counts every connected `/ws` socket — the tray's
+  answers `{"delivered": N}`, and bb 0.51.0 counts every connected `/ws` socket — the tray's
   realtime socket among them. So `delivered` overstates the windows that navigated;
   `delivered == 0` still means no window saw the click, but only when nothing at all is
   connected. Do not read a positive count as proof a bb window opened the thread.
@@ -155,6 +158,7 @@ npx vitest run                              # build tooling only
 npm run typecheck
 npm run icons                               # tray glyphs and the app icon
 BB_ICON_LIVE=1 swift test --package-path BBIconPackage --filter LiveBBTests
+BB_ICON_LIVE=1 BB_ICON_LIVE_RUNTIME_FILE=<dir>/bb-app-runtime.json swift test …  # another bb's
 BB_ICON_LIVE_REMOTE=1 swift test --package-path BBIconPackage --filter LiveRemoteTests
 npm run dist                                # unsigned release/native/BBIcon.app
 ```
@@ -168,7 +172,14 @@ On this development machine `~/.npm` is root-owned, so `npm install` needs
   example `xcrun xcresulttool get test-results summary --path <bundle>.xcresult`). The
   tool's own pass/fail verdict has misreported before; the result bundle is the evidence.
   For the same reason `npm test` only gets through its vitest half there, and
-  `npm run dist` cannot run at all.
+  `npm run dist` cannot run at all. The live tests' variables reach the test process
+  through `xcodebuild`'s `TEST_RUNNER_` prefix (`TEST_RUNNER_BB_ICON_LIVE=1`).
+- **Re-pinning to a newer bb than this Mac runs:** start a throwaway one from npm
+  (`bb-app@X.Y.Z`, its native add-ons allowed through `allowScripts`) under `env -i` with
+  `HOME` and `--data-dir` in a `mktemp -d` directory and its own `--server-port` and
+  `--host-daemon-port`, then point `BB_ICON_LIVE_RUNTIME_FILE` at the runtime file in that
+  data directory. `NSHomeDirectory()` ignores `HOME`, so the override is the only way the
+  test sees it. Never touch `~/.bb` or the running bb.
 - **The tray glyphs are generated, not committed.** `npm run icons` writes them into
   `BBIconPackage/Sources/BBIcon/Resources/TrayIcons/`, which is git-ignored except for a
   `.gitkeep`. The keep file is load-bearing: `Package.swift` declares that directory as a

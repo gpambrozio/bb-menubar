@@ -1,6 +1,6 @@
 import Foundation
 
-// The slice of bb 0.49.0's `/api/v1/threads` and `/api/v1/projects` rows this
+// The slice of bb 0.51.0's `/api/v1/threads` and `/api/v1/projects` rows this
 // app reads. These routes are bb internals, not the Plugin SDK, so decoding is
 // lenient by design: unknown fields are ignored, an unknown status reads as
 // idle, and a key bb may omit falls back to a documented default. A row that
@@ -68,22 +68,34 @@ public struct ThreadActivity: Decodable, Equatable, Sendable {
 /// What bb shows a thread doing, which can differ from its `status`. Since bb
 /// 0.45 a thread whose machine went offline keeps `status: "active"` until the
 /// machine reconnects, and bb shows it as `waiting-for-host`
-/// (`resolveThreadRuntimeStateFromLatestSession` in bb 0.49.0's
-/// `thread-runtime-display.ts`). That is the only value this app reads; any
-/// other, and a row with no `runtime`, changes nothing.
+/// (`resolveThreadRuntimeStateFromLatestSession` in bb 0.51.0's
+/// `thread-runtime-display.ts`). Since bb 0.51 it also says why a thread
+/// failed: `failure` is `"provisioning"` when the thread's environment was
+/// never created (`threadFailureKindValues` in bb 0.51.0's
+/// `packages/domain/src/thread-failure-kind.ts`). Those two values are the
+/// only ones this app reads; any other, and a row with no `runtime`, changes
+/// nothing.
 public struct ThreadRuntime: Decodable, Equatable, Sendable {
     /// bb's `runtime.displayStatus`, kept as sent. Nil when bb omits it.
     public let displayStatus: String?
+    /// bb's `runtime.failure`, kept as sent. Nil when bb omits it, sends
+    /// null, or predates 0.51.
+    public let failure: String?
 
     public static let unknown = ThreadRuntime()
 
-    public init(displayStatus: String? = nil) {
+    public init(displayStatus: String? = nil, failure: String? = nil) {
         self.displayStatus = displayStatus
+        self.failure = failure
     }
 
     /// The thread's machine is offline, so nothing is running for it now,
     /// whatever its `status` says.
     public var isWaitingForHost: Bool { displayStatus == "waiting-for-host" }
+
+    /// The thread's environment was never created, so it failed before its
+    /// agent could start.
+    public var isProvisioningFailure: Bool { failure == "provisioning" }
 }
 
 /// One row of `GET /api/v1/threads`: the fields the bucket rule, the list
@@ -102,6 +114,11 @@ public struct ThreadRow: Decodable, Equatable, Sendable {
     public let lastReadAt: Double?
     public let latestAttentionAt: Double
     public let createdAt: Double
+    /// The thread this one was started from, as a child. Nil for a root.
+    public let parentThreadId: String?
+    /// When the thread's `status` last changed. Sent since bb 0.51; nil when
+    /// bb omits it.
+    public let statusChangedAt: Double?
     public let hasPendingInteraction: Bool
     public let activity: ThreadActivity
     public let runtime: ThreadRuntime
@@ -118,6 +135,8 @@ public struct ThreadRow: Decodable, Equatable, Sendable {
         lastReadAt: Double? = nil,
         latestAttentionAt: Double,
         createdAt: Double,
+        parentThreadId: String? = nil,
+        statusChangedAt: Double? = nil,
         hasPendingInteraction: Bool = false,
         activity: ThreadActivity = .zero,
         runtime: ThreadRuntime = .unknown
@@ -133,6 +152,8 @@ public struct ThreadRow: Decodable, Equatable, Sendable {
         self.lastReadAt = lastReadAt
         self.latestAttentionAt = latestAttentionAt
         self.createdAt = createdAt
+        self.parentThreadId = parentThreadId
+        self.statusChangedAt = statusChangedAt
         self.hasPendingInteraction = hasPendingInteraction
         self.activity = activity
         self.runtime = runtime
@@ -140,7 +161,8 @@ public struct ThreadRow: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, projectId, title, titleFallback, status, visibility, archivedAt, deletedAt
-        case lastReadAt, latestAttentionAt, createdAt, hasPendingInteraction, activity, runtime
+        case lastReadAt, latestAttentionAt, createdAt, parentThreadId, statusChangedAt
+        case hasPendingInteraction, activity, runtime
     }
 
     public init(from decoder: any Decoder) throws {
@@ -156,6 +178,8 @@ public struct ThreadRow: Decodable, Equatable, Sendable {
         lastReadAt = try c.decodeIfPresent(Double.self, forKey: .lastReadAt)
         latestAttentionAt = try c.decode(Double.self, forKey: .latestAttentionAt)
         createdAt = try c.decode(Double.self, forKey: .createdAt)
+        parentThreadId = try c.decodeIfPresent(String.self, forKey: .parentThreadId)
+        statusChangedAt = try c.decodeIfPresent(Double.self, forKey: .statusChangedAt)
         hasPendingInteraction = try c.decodeIfPresent(Bool.self, forKey: .hasPendingInteraction) ?? false
         activity = try c.decodeIfPresent(ThreadActivity.self, forKey: .activity) ?? .zero
         runtime = try c.decodeIfPresent(ThreadRuntime.self, forKey: .runtime) ?? .unknown

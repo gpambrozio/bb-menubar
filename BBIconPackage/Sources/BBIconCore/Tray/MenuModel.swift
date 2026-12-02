@@ -92,11 +92,17 @@ public enum MenuModel {
     /// bb still calls active does not read as running.
     static let machineOfflineNote = "machine offline"
 
+    /// The note on a Failed row whose thread's environment was never
+    /// created, so it reads as a setup failure rather than an agent's.
+    static let setupFailedNote = "setup failed"
+
     /// A thread row: its title and its project, then `machine offline` when
-    /// its machine is. Nothing else.
+    /// its machine is, then `setup failed` when its environment was never
+    /// created. Nothing else.
     public static func rowLabel(_ row: TrayThreadRow) -> String {
         var parts = [row.label, row.projectName]
         if row.machineOffline { parts.append(machineOfflineNote) }
+        if row.setupFailed { parts.append(setupFailedNote) }
         return parts.joined(separator: partSeparator)
     }
 

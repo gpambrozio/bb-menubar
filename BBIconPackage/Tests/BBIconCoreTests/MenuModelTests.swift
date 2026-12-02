@@ -194,6 +194,12 @@ struct MenuModelTests {
         #expect(MenuModel.rowLabel(offlineRow) == "Migrate schema  ·  api  ·  machine offline")
     }
 
+    @Test("says so after the project when the thread failed during setup")
+    func setupFailedRowLabel() {
+        let failedRow = TrayThreadRow(threadId: "thr_a", label: "Migrate schema", projectName: "api", setupFailed: true)
+        #expect(MenuModel.rowLabel(failedRow) == "Migrate schema  ·  api  ·  setup failed")
+    }
+
     @Test("always ends with the footer, and the login item reflects the state it was given")
     func footer() {
         let items = build(model(), loginItemEnabled: true)

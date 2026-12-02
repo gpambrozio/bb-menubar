@@ -15,12 +15,22 @@ public struct TrayThreadRow: Equatable, Sendable, Identifiable {
     public let projectName: String
     /// The thread's machine is offline: see `BucketRule.isWaitingForHost`.
     public let machineOffline: Bool
+    /// A Failed row whose thread's environment was never created: see
+    /// `BucketRule.failedDuringSetup`. False in every other section.
+    public let setupFailed: Bool
 
-    init(threadId: String, label: String, projectName: String, machineOffline: Bool = false) {
+    init(
+        threadId: String,
+        label: String,
+        projectName: String,
+        machineOffline: Bool = false,
+        setupFailed: Bool = false
+    ) {
         self.threadId = threadId
         self.label = label
         self.projectName = projectName
         self.machineOffline = machineOffline
+        self.setupFailed = setupFailed
     }
 
     // One bb server, so the thread id alone is unique. Paseo Icon needed a
@@ -169,7 +179,7 @@ public enum TrayViewModelBuilder {
             let overflow = sorted.count > shown.count ? sorted.count - shown.count : 0
             return TrayMenuSection(
                 bucket: bucket,
-                rows: shown.map { row($0, projectNames: state.projectNames) },
+                rows: shown.map { row($0, in: bucket, projectNames: state.projectNames) },
                 overflow: overflow
             )
         }
@@ -199,14 +209,17 @@ public enum TrayViewModelBuilder {
         nonBlank(t.title) ?? nonBlank(t.titleFallback) ?? t.id
     }
 
-    private static func row(_ t: ThreadRow, projectNames: [String: String]) -> TrayThreadRow {
+    private static func row(_ t: ThreadRow, in bucket: ThreadBucket, projectNames: [String: String]) -> TrayThreadRow {
         TrayThreadRow(
             threadId: t.id,
             label: displayTitle(t),
             // A project bb did not list, or listed without a name, shows its
             // id rather than an empty half of the row.
             projectName: nonBlank(projectNames[t.projectId]) ?? t.projectId,
-            machineOffline: BucketRule.isWaitingForHost(t)
+            machineOffline: BucketRule.isWaitingForHost(t),
+            // Only a Failed row says why: a read failure is in Done, where
+            // the user has already seen it.
+            setupFailed: bucket == .failed && BucketRule.failedDuringSetup(t)
         )
     }
 

@@ -5,7 +5,10 @@ for bb 0.49.0: the pin moves to 0.49.0, and a thread whose machine is offline st
 Working with a `machine offline` note but no longer spins the Working glyph by itself
 (bucket rule 4, the icon rule, and the menu rows). Amended 2026-11-18: rows within a
 section follow bb's whole list order, `active` threads first by creation, which this
-design had wrongly called moot.
+design had wrongly called moot. Amended 2026-12-02 for bb 0.51.0: the pin moves to 0.51.0,
+a child thread sorts by the later of its attention and its last status change as bb's
+sidebar now does, and a Failed row whose thread's environment was never created says
+`setup failed`.
 
 bb Icon is a macOS menu-bar indicator for [bb](https://getbb.app) threads. It shows
 whether any thread needs you, and opens a thread in the bb desktop app on click. It is a
@@ -60,7 +63,9 @@ A thread is **excluded everywhere, counts included**, when `archivedAt != null`,
 A thread is **unread** when `(lastReadAt ?? 0) < latestAttentionAt`. This is the
 negation of bb's own read test, copied from the bb 0.44.0 web app bundle:
 `function x_(e){return(e.lastReadAt??0)>=e.latestAttentionAt}`. bb 0.49.0's bundle has the
-same test under another name: `function bh(e){return(e.lastReadAt??0)>=e.latestAttentionAt}`.
+same test under another name: `function bh(e){return(e.lastReadAt??0)>=e.latestAttentionAt}`,
+and bb 0.51.0's sources have it as `(entry.lastReadAt ?? 0) >= entry.latestAttentionAt` in
+`apps/app/src/lib/plugin-sidebar-hooks.ts`.
 
 Each remaining thread lands in exactly one bucket, first match wins:
 
@@ -80,10 +85,10 @@ is a single pure function with its own test table.
 interrupts its threads, so a thread whose machine went offline mid-turn keeps
 `status: "active"` until the machine reconnects, and bb reports
 `runtime.displayStatus: "waiting-for-host"` for it (`resolveThreadRuntimeStateFromLatestSession`
-in bb 0.49.0's `apps/server/src/services/threads/thread-runtime-display.ts`). `runtime` is
+in bb 0.51.0's `apps/server/src/services/threads/thread-runtime-display.ts`). `runtime` is
 decoded leniently: absent, or any other `displayStatus`, changes nothing. Such a thread
 stays in **Working** by rule 4 — it will resume when its machine comes back — and its row
-says `machine offline`. It is not *running*, though: bb 0.49.0's own rule
+says `machine offline`. It is not *running*, though: bb 0.51.0's own rule
 (`RUNNING_RUNTIME_STATUSES` and `isThreadWorking` in the Plugin SDK's
 `src/internal/thread-status.ts`) counts `waiting-for-host` as not running, and still counts
 background activity. So a Working thread **runs now** when its `status` is one of rule 4's
@@ -106,7 +111,7 @@ bb.app writes `~/.bb/bb-app-runtime.json` while it runs:
 ```json
 { "entryPath": "…/bb-app-bridge.mjs", "pid": 16746,
   "serverUrl": "http://127.0.0.1:38886", "startedAt": "…",
-  "surface": "desktop", "version": "0.49.0" }
+  "surface": "desktop", "version": "0.51.0" }
 ```
 
 bb Icon reads it, watches it with FSEvents (the same watch-and-debounce machinery as
@@ -134,7 +139,7 @@ design).
   `Not all threads shown` note — the menu never presents a subset as the whole.
 - `GET {serverUrl}/api/v1/projects` → array with `id` and `name`, for row labels.
 
-Both answer on loopback without credentials in bb 0.49.0. Decoding is lenient: unknown
+Both answer on loopback without credentials in bb 0.51.0. Decoding is lenient: unknown
 fields are ignored, unknown enum values map to a documented default, and one thread
 that fails to decode is dropped and named in the error row — it never costs the rest.
 
@@ -168,7 +173,7 @@ URL's path; `http→ws`, `https→wss`). bb Icon does the same:
   is a bb restart and reads only as `reconnecting`.
 
 This protocol is an **unsupported surface**: `/api/v1` and `/ws` are bb internals, not
-the Plugin SDK. The app is pinned to what bb 0.49.0 does, in the same way Paseo Icon is
+the Plugin SDK. The app is pinned to what bb 0.51.0 does, in the same way Paseo Icon is
 pinned to the Paseo wire and registry. When bb changes them, the failure must name
 itself: HTTP 401/403 → "bb now requires authentication", a decode failure names the
 field, a WebSocket close is a reconnecting state, not silence.
@@ -198,16 +203,29 @@ Quit bb Icon            ⌘Q
 
 - Rows show the thread's `title`, else `titleFallback`, else its id, then the
   project name, then `machine offline` when the thread is waiting for its host
-  (`Refactor terminal input  ·  web-app  ·  machine offline`). Nothing else.
+  (`Refactor terminal input  ·  web-app  ·  machine offline`), then `setup failed` on a
+  **Failed** row whose `runtime.failure` is `"provisioning"`
+  (`Add rate limiting  ·  bb-plugins  ·  setup failed`). Nothing else. Since bb 0.51
+  (`threadFailureKindValues` in `packages/domain/src/thread-failure-kind.ts`) that value
+  marks a thread whose environment was never created, so its agent never ran; bb shows it
+  only in the thread's Info tab. `runtime.failure` is decoded leniently: absent, null, or
+  any other value changes nothing. A read thread with that failure is in Done, where it
+  carries no note: the user has already seen it.
 - Rows within a section use bb's own list order, copied from `compareStandardThreads`
-  in bb's `plugins/thread-list/app/model/project-thread-groups.ts` (the same at
-  desktop-v0.49.0 and desktop-v0.50.1): `active` threads first, by `createdAt`
-  descending; then every other thread by `latestAttentionAt` descending, then
+  and `latestSortActivityAt` in bb 0.51.0's
+  `plugins/thread-list/app/model/project-thread-groups.ts`: `active` threads first, by
+  `createdAt` descending; then every other thread by its sort time descending, then
   `createdAt` descending; `id` ascending breaks any remaining tie. The `active` step
   matters: Working mixes `active` threads with `starting`, `stopping`, `pending`, and
   idle threads with background work, and an older thread that starts a new turn keeps
-  its place by creation, as in bb's sidebar. The API's own response order is not
-  relied on.
+  its place by creation, as in bb's sidebar. A root's sort time is `latestAttentionAt`; a
+  child's (`parentThreadId` set) is `max(latestAttentionAt, statusChangedAt)`, because a
+  child that finishes cleanly leaves `latestAttentionAt` alone and would otherwise sink
+  below older siblings (bb #8027). bb sorts children only among their siblings, under
+  their parent, and never against a root; bb Icon's sections are flat and mix the two, so
+  each row keeps the key bb gives its own level. One key per row keeps the order strict.
+  A child without `statusChangedAt` (a bb before 0.51) sorts by `latestAttentionAt`. The
+  API's own response order is not relied on.
 - Empty sections are omitted. Each section caps at 15 rows with a visible
   `…and N more` row that opens bb. No silent caps; every row keyed by thread id.
 - The status line reads `connected`, `connecting`, `reconnecting`, or
@@ -239,7 +257,7 @@ A row click:
 A failed request, a non-2xx status, or `delivered == 0` is named in the error row
 ("bb had no open window to show the thread in"). The request reaches every connected
 bb client, not only this Mac's window — the same behaviour as `bb thread open`.
-bb 0.49.0 counts every connected `/ws` socket in `delivered`, bb Icon's own realtime
+bb 0.51.0 counts every connected `/ws` socket in `delivered`, bb Icon's own realtime
 socket included, so the count overstates the windows that navigated. `delivered == 0`
 still means no window saw the click, but it only happens when nothing at all is
 connected.
@@ -291,7 +309,8 @@ stays for deterministic timer tests.
   was brought to bb 0.49.0's shape against a live 0.49.0, and the one `/ws` frame that
   carries thread fields against 0.49.0's sources (`parentNotifications` added;
   `activity.activeGoalCount` and `runtime.hostReconnectGraceExpiresAt` removed); the
-  project list is unchanged.
+  project list is unchanged. The thread page then gained 0.51.0's `statusChangedAt` and
+  `runtime.failure`, checked against a live, throwaway 0.51.0.
 - **vitest** for `scripts/` (icon generator, bundler), as in Paseo Icon.
 - An opt-in live test against the developer's running bb (loopback), skipped by
   default.
