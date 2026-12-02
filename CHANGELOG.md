@@ -7,7 +7,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries describe what changed for someone running the app. Refactors, tests, and
 documentation are left to the git history.
 
-## [Unreleased]
+## [0.2.3] — 2026-12-02
 
 Catches up with bb 0.51: a child thread that just finished moves up the list as
 it does in bb's sidebar, and a thread that failed before it could start says so.
@@ -116,7 +116,8 @@ app.**
   getbb.app/dashboard until you remove it there.
 - The menu cannot be navigated with the keyboard.
 
-[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.3
 [0.2.2]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.2
 [0.2.1]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.1
 [0.2.0]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.0
