@@ -112,6 +112,18 @@ struct BucketTests {
         #expect(BucketRule.isRunningNow(row) == expected)
     }
 
+    @Test("only a provisioning failure marks a thread as failed during setup", arguments: [
+        (ThreadRuntime.unknown, false),
+        (ThreadRuntime(displayStatus: "error"), false),
+        (ThreadRuntime(displayStatus: "provisioning"), false),
+        (ThreadRuntime(displayStatus: "error", failure: "quota"), false),
+        (ThreadRuntime(displayStatus: "error", failure: "Provisioning"), false),
+        (ThreadRuntime(displayStatus: "error", failure: "provisioning"), true),
+    ])
+    func failedDuringSetup(_ runtime: ThreadRuntime, _ expected: Bool) {
+        #expect(BucketRule.failedDuringSetup(thread(status: .error, runtime: runtime)) == expected)
+    }
+
     @Test("only waiting-for-host marks a thread's machine offline", arguments: [
         (ThreadRuntime.unknown, false),
         (ThreadRuntime(displayStatus: "active"), false),
@@ -168,6 +180,75 @@ struct BucketTests {
         let older = thread("thr_a", status: .active, latestAttentionAt: 8, createdAt: 2)
         #expect(BucketRule.listOrder(newer, older))
         #expect(!BucketRule.listOrder(older, newer))
+    }
+
+    /// (parent, statusChangedAt, latestAttentionAt, expected sort time), as
+    /// bb 0.51.0's `latestSortActivityAt` gives a child and a root.
+    private static let sortTimeCases: [(String?, Double?, Double, Double)] = [
+        // A root sorts by attention alone, whatever its status change.
+        (nil, nil, 5, 5),
+        (nil, 9, 5, 5),
+        (nil, 2, 5, 5),
+        // A child sorts by the later of the two.
+        ("thr_p", 9, 5, 9),
+        ("thr_p", 2, 5, 5),
+        ("thr_p", 5, 5, 5),
+        // A child from a bb that sends no status change time.
+        ("thr_p", nil, 5, 5),
+    ]
+
+    @Test("a non-active row's sort time is bb's for its level", arguments: sortTimeCases)
+    func sortActivityAt(_ testCase: (String?, Double?, Double, Double)) {
+        let (parent, changed, attention, expected) = testCase
+        let row = thread(latestAttentionAt: attention, parentThreadId: parent, statusChangedAt: changed)
+        #expect(BucketRule.sortActivityAt(row) == expected)
+    }
+
+    @Test("a child that just finished sorts above an older sibling that needed attention later")
+    func finishedChildRises() {
+        // The finished child's attention is older, but its status changed last.
+        let finished = thread("thr_b", latestAttentionAt: 3, createdAt: 1, parentThreadId: "thr_p", statusChangedAt: 8)
+        let sibling = thread("thr_a", latestAttentionAt: 5, createdAt: 2, parentThreadId: "thr_p", statusChangedAt: 5)
+        #expect(BucketRule.listOrder(finished, sibling))
+        #expect(!BucketRule.listOrder(sibling, finished))
+    }
+
+    @Test("a root does not rise on its status change")
+    func rootIgnoresStatusChange() {
+        let root = thread("thr_b", latestAttentionAt: 3, createdAt: 1, statusChangedAt: 8)
+        let other = thread("thr_a", latestAttentionAt: 5, createdAt: 2)
+        #expect(BucketRule.listOrder(other, root))
+        #expect(!BucketRule.listOrder(root, other))
+    }
+
+    @Test("a child's status change does not lift it above active threads")
+    func childStaysBelowActive() {
+        let active = thread("thr_b", status: .active, latestAttentionAt: 1, createdAt: 1)
+        let child = thread("thr_a", latestAttentionAt: 1, createdAt: 9, parentThreadId: "thr_p", statusChangedAt: 99)
+        #expect(BucketRule.listOrder(active, child))
+        #expect(!BucketRule.listOrder(child, active))
+    }
+
+    @Test("a mixed section of roots and children has one strict order", arguments: [
+        [
+            thread("thr_c", latestAttentionAt: 4, createdAt: 3, parentThreadId: "thr_p", statusChangedAt: 6),
+            thread("thr_r", latestAttentionAt: 6, createdAt: 1, statusChangedAt: 9),
+            thread("thr_a", latestAttentionAt: 5, createdAt: 2),
+            thread("thr_d", latestAttentionAt: 5, createdAt: 2, parentThreadId: "thr_p"),
+        ],
+    ])
+    func mixedSectionIsStrict(_ rows: [ThreadRow]) {
+        // Sort keys: thr_c 6, thr_r 6 (root: attention only), thr_a 5, thr_d 5.
+        // Ties fall back to creation, then id.
+        let expected = ["thr_c", "thr_r", "thr_a", "thr_d"]
+        #expect(rows.sorted(by: BucketRule.listOrder).map(\.id) == expected)
+        #expect(rows.reversed().sorted(by: BucketRule.listOrder).map(\.id) == expected)
+        for a in rows {
+            #expect(!BucketRule.listOrder(a, a))
+            for b in rows where a.id != b.id {
+                #expect(BucketRule.listOrder(a, b) != BucketRule.listOrder(b, a))
+            }
+        }
     }
 
     @Test("active threads created together fall back to id, ascending")

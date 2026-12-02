@@ -221,6 +221,7 @@ struct TrayViewModelTests {
         #expect(row == TrayThreadRow(threadId: "thr_x", label: "Fix login", projectName: "web-app"))
         #expect(row.id == "thr_x")
         #expect(!row.machineOffline)
+        #expect(!row.setupFailed)
     }
 
     @Test("marks the row of a thread whose machine is offline")
@@ -229,6 +230,19 @@ struct TrayViewModelTests {
         // Both stay in Working, in bb's order (equal times fall back to id).
         #expect(rows.map(\.threadId) == ["thr_o", "thr_w"])
         #expect(rows.map(\.machineOffline) == [true, false])
+    }
+
+    @Test("says a Failed row's thread failed during setup, and no other row")
+    func rowMarksSetupFailure() {
+        let provisioning = ThreadRuntime(displayStatus: "error", failure: "provisioning")
+        let unreadFailure = thread("thr_f", status: .error, lastReadAt: nil, runtime: provisioning)
+        let agentFailure = thread("thr_g", status: .error, lastReadAt: nil)
+        // Read, so it is in Done, where the user has already seen it.
+        let readFailure = thread("thr_h", status: .error, runtime: provisioning)
+        let sections = build(state([unreadFailure, agentFailure, readFailure])).sections
+        #expect(sections.map(\.bucket) == [.failed, .done])
+        #expect(sections.first?.rows.map(\.setupFailed) == [true, false])
+        #expect(sections.last?.rows.map(\.setupFailed) == [false])
     }
 
     /// (title, titleFallback, expected). bb stores `""` as well as null for an

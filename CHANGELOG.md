@@ -7,6 +7,25 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries describe what changed for someone running the app. Refactors, tests, and
 documentation are left to the git history.
 
+## [Unreleased]
+
+Catches up with bb 0.51: a child thread that just finished moves up the list as
+it does in bb's sidebar, and a thread that failed before it could start says so.
+
+### Changed
+
+- Built against bb 0.51.0, checked against its sources and against a fresh
+  bb 0.51.0 started just for the test.
+- A thread under **Failed** whose workspace bb could not set up now says
+  `setup failed`, so it does not read as an agent that ran and failed.
+
+### Fixed
+
+- A child thread, one started by another thread, could sit below older sibling
+  threads in **Done** and **Ready to review** right after it finished. bb 0.51
+  lists a child by when its status last changed as well as by when it last
+  needed you, and bb Icon now does too.
+
 ## [0.2.2] — 2026-11-18
 
 Threads under **Working** now appear in the same order as in bb's sidebar.
@@ -97,6 +116,7 @@ app.**
   getbb.app/dashboard until you remove it there.
 - The menu cannot be navigated with the keyboard.
 
+[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.2.2...HEAD
 [0.2.2]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.2
 [0.2.1]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.1
 [0.2.0]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.0

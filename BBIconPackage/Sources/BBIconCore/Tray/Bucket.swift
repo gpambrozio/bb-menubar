@@ -21,7 +21,7 @@ public enum BucketRule {
         t.archivedAt == nil && t.deletedAt == nil && t.visibility != "hidden"
     }
 
-    /// The negation of bb 0.49.0's read test,
+    /// The negation of bb 0.51.0's read test,
     /// `(e.lastReadAt??0)>=e.latestAttentionAt`. A thread never opened has no
     /// `lastReadAt` and reads as unread; equal timestamps read as read.
     public static func isUnread(_ t: ThreadRow) -> Bool {
@@ -46,8 +46,15 @@ public enum BucketRule {
         t.runtime.isWaitingForHost
     }
 
+    /// The thread failed before its agent could start, because its
+    /// environment was never created (bb 0.51's `runtime.failure` of
+    /// `"provisioning"`). Its Failed row says so.
+    public static func failedDuringSetup(_ t: ThreadRow) -> Bool {
+        t.runtime.isProvisioningFailure
+    }
+
     /// Whether a Working thread is running something now, which is what lets
-    /// it draw the Working glyph. bb 0.49.0's own rule
+    /// it draw the Working glyph. bb 0.51.0's own rule
     /// (`RUNNING_RUNTIME_STATUSES` and `isThreadWorking` in the Plugin SDK's
     /// `thread-status.ts`) counts a thread as working when its runtime is
     /// running or it has background activity, and does not count
@@ -57,25 +64,40 @@ public enum BucketRule {
         (isRunning(t.status) && !isWaitingForHost(t)) || t.activity.isBusy
     }
 
-    /// bb's list order, copied from `compareStandardThreads` in bb's
-    /// `plugins/thread-list/app/model/project-thread-groups.ts` (the same at
-    /// desktop-v0.49.0 and desktop-v0.50.1). `active` threads come first,
-    /// newest `createdAt` first, so a thread that starts a new turn keeps its
-    /// place. Every other thread follows by `latestAttentionAt` descending,
-    /// then `createdAt` descending. `id` ascending breaks any remaining tie, so
-    /// every pair of distinct rows has one order. Working mixes `active` with
-    /// `starting`, `stopping`, `pending`, and idle threads with background
-    /// work, so the first step matters there. A strict order, usable directly
-    /// with `sorted(by:)`.
+    /// bb's list order, copied from `compareStandardThreads` and
+    /// `latestSortActivityAt` in bb 0.51.0's
+    /// `plugins/thread-list/app/model/project-thread-groups.ts` (bb #8027).
+    /// `active` threads come first, newest `createdAt` first, so a thread that
+    /// starts a new turn keeps its place. Every other thread follows by its
+    /// `sortActivityAt` descending, then `createdAt` descending. `id` ascending
+    /// breaks any remaining tie, so every pair of distinct rows has one order.
+    /// Working mixes `active` with `starting`, `stopping`, `pending`, and idle
+    /// threads with background work, so the first step matters there. A strict
+    /// order, usable directly with `sorted(by:)`.
     public static func listOrder(_ a: ThreadRow, _ b: ThreadRow) -> Bool {
         let aIsActive = a.status == .active
         let bIsActive = b.status == .active
         if aIsActive != bIsActive { return aIsActive }
-        if !aIsActive && a.latestAttentionAt != b.latestAttentionAt {
-            return a.latestAttentionAt > b.latestAttentionAt
+        if !aIsActive {
+            let aKey = sortActivityAt(a)
+            let bKey = sortActivityAt(b)
+            if aKey != bKey { return aKey > bKey }
         }
         if a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
         return a.id < b.id
+    }
+
+    /// A non-active row's sort time. bb compares a child thread with its
+    /// siblings by `max(latestAttentionAt, statusChangedAt)`, because a child
+    /// that finishes cleanly leaves `latestAttentionAt` alone and would
+    /// otherwise sink below older siblings; a root sorts by `latestAttentionAt`
+    /// alone. bb never compares a child with a root, but bb Icon's sections
+    /// mix them, so each row keeps the key bb gives its own level: one key per
+    /// row, which keeps the order strict. A child with no `statusChangedAt`
+    /// (a bb before 0.51) sorts by `latestAttentionAt`.
+    static func sortActivityAt(_ t: ThreadRow) -> Double {
+        guard t.parentThreadId != nil, let changed = t.statusChangedAt else { return t.latestAttentionAt }
+        return max(t.latestAttentionAt, changed)
     }
 
     private static func isRunning(_ status: ThreadStatus) -> Bool {

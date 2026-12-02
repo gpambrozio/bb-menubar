@@ -14,6 +14,8 @@ func thread(
     lastReadAt: Double? = 2,
     latestAttentionAt: Double = 1,
     createdAt: Double = 1,
+    parentThreadId: String? = nil,
+    statusChangedAt: Double? = nil,
     pending: Bool = false,
     activity: ThreadActivity = .zero,
     title: String? = "T",
@@ -36,6 +38,8 @@ func thread(
         lastReadAt: lastReadAt,
         latestAttentionAt: latestAttentionAt,
         createdAt: createdAt,
+        parentThreadId: parentThreadId,
+        statusChangedAt: statusChangedAt,
         hasPendingInteraction: pending,
         activity: activity,
         runtime: runtime
