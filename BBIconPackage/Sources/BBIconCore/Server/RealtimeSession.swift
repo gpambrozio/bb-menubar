@@ -31,6 +31,21 @@ import Foundation
 /// since that is what a moved or refused `/ws` looks like; one lost after it
 /// opened is a bb restart, and only reports `reconnecting`.
 ///
+/// An open socket is also checked for life, because one can die without a
+/// close or an error ever reaching `onClose`/`onError`: a relay drop left
+/// one `CLOSED` in the kernel while `URLSession` kept the receive pending,
+/// and the tray stayed `connected` on its last snapshot for good. So while
+/// open, the session sends bb's own `{"type":"ping"}` every `pingInterval`
+/// (30 s), which bb 0.51.0 answers with `{"type":"pong"}`. It is an
+/// application message, so the answer comes from bb itself, through the relay
+/// and its tunnel, not from whichever proxy holds the TCP connection. Any
+/// frame at all, a pong or an invalidation, proves the socket alive; when none
+/// has arrived for `silenceTimeout` (45 s, longer than one ping interval so
+/// one answer always fits), the socket is treated as lost: it is closed, so
+/// none of its late callbacks land, and the usual reconnect follows, with its
+/// fetch on open. Both timers run only while open, and every way out of open
+/// cancels them.
+///
 /// A target may need headers that cannot be fixed in advance: a remote bb's
 /// `/ws` upgrade needs a session cookie minted just before it (see
 /// `ConnectSession`). `prepareDial`, when given, runs before every dial and
@@ -52,6 +67,12 @@ import Foundation
 public final class RealtimeSession {
     public static let initialBackoff: Duration = .seconds(1)
     public static let maxBackoff: Duration = .seconds(30)
+    /// How often an open socket sends bb a ping.
+    public static let defaultPingInterval: Duration = .seconds(30)
+    /// How long an open socket may go without any frame before it is treated
+    /// as lost. Longer than `defaultPingInterval`, so each ping's answer has
+    /// time to arrive before the deadline it would push back.
+    public static let defaultSilenceTimeout: Duration = .seconds(45)
 
     /// bb's own `BbRealtimeClient` step: ×1.5, capped. A non-positive delay
     /// starts over at `initialBackoff`. The cap is checked before multiplying,
@@ -83,6 +104,11 @@ public final class RealtimeSession {
         #"{"type":"subscribe","target":{"kind":"project-list"}}"#,
     ]
 
+    /// bb 0.51.0's `/ws` answers this with `{"type":"pong"}`: `case "ping"`
+    /// in its realtime message handler and `pingMessageSchema` in its
+    /// protocol, both in bb-app 0.51.0's `server/dist/start-server.js`.
+    static let pingMessage = #"{"type":"ping"}"#
+
     /// Extra headers for one dial, asked for before each. Must finish in
     /// bounded time; production's is one `URLSessionHTTPClient` request.
     public typealias DialPreparation = @Sendable () async throws -> [String: String]
@@ -109,6 +135,8 @@ public final class RealtimeSession {
     private let clock: any Clock<Duration>
     private let debounce: Duration
     private let minFetchInterval: Duration
+    private let pingInterval: Duration
+    private let silenceTimeout: Duration
 
     private var running = false
     private var transport: (any WebSocketTransport)?
@@ -129,6 +157,10 @@ public final class RealtimeSession {
     /// timer starts it when it fires.
     private var intervalTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    /// The next ping, armed while open.
+    private var pingTask: Task<Void, Never>?
+    /// The silence deadline, armed on open and pushed back by every frame.
+    private var silenceTask: Task<Void, Never>?
     /// The `prepareDial` call in flight, if any.
     private var prepareTask: Task<Void, Never>?
     /// Numbers each `prepareDial` call, so an answer that `stop()` or a newer
@@ -153,7 +185,9 @@ public final class RealtimeSession {
         onError: @escaping (String?) -> Void,
         clock: any Clock<Duration> = ContinuousClock(),
         debounce: Duration = .milliseconds(250),
-        minFetchInterval: Duration = .seconds(1)
+        minFetchInterval: Duration = .seconds(1),
+        pingInterval: Duration = RealtimeSession.defaultPingInterval,
+        silenceTimeout: Duration = RealtimeSession.defaultSilenceTimeout
     ) {
         self.baseRequest = TransportRequest(url: Self.websocketURL(for: serverURL), headers: headers)
         self.dialRequest = baseRequest
@@ -166,6 +200,8 @@ public final class RealtimeSession {
         self.clock = clock
         self.debounce = debounce
         self.minFetchInterval = minFetchInterval
+        self.pingInterval = pingInterval
+        self.silenceTimeout = silenceTimeout
     }
 
     // MARK: - Lifecycle
@@ -286,6 +322,10 @@ public final class RealtimeSession {
         for message in Self.subscribeMessages {
             transport.send(.text(message))
         }
+        // A send that failed at once has already dropped this connection.
+        guard isOpen else { return }
+        armSilenceDeadline()
+        schedulePing()
         // Whatever changed while disconnected was never announced, so this
         // one does not wait for the interval.
         startFetch(throttled: false)
@@ -355,6 +395,10 @@ public final class RealtimeSession {
         debounceTask = nil
         intervalTask?.cancel()
         intervalTask = nil
+        pingTask?.cancel()
+        pingTask = nil
+        silenceTask?.cancel()
+        silenceTask = nil
     }
 
     /// Leaves the old transport's callbacks in place on purpose: `isCurrent`
@@ -373,6 +417,9 @@ public final class RealtimeSession {
     }
 
     private func handleFrame(_ frame: TransportFrame) {
+        // Any frame, whatever it says, is the socket alive.
+        guard isOpen else { return }
+        armSilenceDeadline()
         guard case .text(let text) = frame,
               let message = try? JSONDecoder().decode(Invalidation.self, from: Data(text.utf8)),
               message.type == "changed",
@@ -391,6 +438,35 @@ public final class RealtimeSession {
             guard let self else { return }
             self.debounceTask = nil
             self.startFetch()
+        }
+    }
+
+    // MARK: - Liveness
+
+    /// Starts the silence window over. When it runs out with no frame, the
+    /// socket is lost: `connectionLost` closes it (so its late callbacks are
+    /// ignored), reports `reconnecting`, and arms the reconnect.
+    private func armSilenceDeadline() {
+        silenceTask?.cancel()
+        silenceTask = after(silenceTimeout) { [weak self] in
+            guard let self, self.isOpen else { return }
+            self.silenceTask = nil
+            self.connectionLost()
+        }
+    }
+
+    /// Sends a ping after `pingInterval`, then arms the next one, for as
+    /// long as the same connection stays open.
+    private func schedulePing() {
+        pingTask = after(pingInterval) { [weak self] in
+            guard let self, self.isOpen, let transport = self.transport else { return }
+            self.pingTask = nil
+            let generation = self.generation
+            transport.send(.text(Self.pingMessage))
+            // A send that failed at once has dropped the connection, and a
+            // callback may have started another: neither gets this one's pings.
+            guard self.isOpen, generation == self.generation else { return }
+            self.schedulePing()
         }
     }
 

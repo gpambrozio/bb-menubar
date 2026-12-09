@@ -733,7 +733,10 @@ struct RealtimeSessionTests {
         old.simulateError("late")
         old.simulateClose()
         await settle()
-        await h.clock.advance(by: .seconds(60))
+        // Past every timer a late callback could arm (the longest is the
+        // 30 s backoff cap), but inside the current socket's silence window,
+        // which would drop it for a reason of its own.
+        await h.clock.advance(by: RealtimeSession.defaultSilenceTimeout - .seconds(1))
         await settle()
 
         #expect(h.log.events == events)

@@ -8,7 +8,9 @@ section follow bb's whole list order, `active` threads first by creation, which 
 design had wrongly called moot. Amended 2026-12-02 for bb 0.51.0: the pin moves to 0.51.0,
 a child thread sorts by the later of its attention and its last status change as bb's
 sidebar now does, and a Failed row whose thread's environment was never created says
-`setup failed`.
+`setup failed`. Amended 2026-12-09: an open `/ws` is checked for life — a ping every
+30 s and a 45 s silence timeout — after a relay drop left one dead without a close and the
+tray `connected` on a stale snapshot; the item leaves the Deferred list.
 
 bb Icon is a macOS menu-bar indicator for [bb](https://getbb.app) threads. It shows
 whether any thread needs you, and opens a thread in the bb desktop app on click. It is a
@@ -160,13 +162,26 @@ URL's path; `http→ws`, `https→wss`). bb Icon does the same:
   invalidations that arrive while one runs or waits cost exactly one more.
 - On every (re)connect, re-fetch unconditionally and at once, whatever the
   once-per-second cap — invalidations sent while disconnected are lost.
+- While open, send `{"type":"ping"}` every 30 s; bb 0.51.0 answers `{"type":"pong"}`
+  (`case "ping"` in its realtime message handler). Any frame at all — a pong, an
+  invalidation, one bb Icon ignores — proves the socket alive. When none has arrived for
+  45 s, the socket is lost: it is closed, so none of its late callbacks land, the status
+  goes to `reconnecting` (rows dropped, glyph dimmed; a remote bb's relay is probed as for
+  any lost socket), and the reconnect below follows, with its fetch on open. A socket can
+  die without a close or an error ever reaching the app: on 2026-12-09 a getbb.app relay
+  drop left bb Icon's `/ws` `CLOSED` in the kernel with `URLSession`'s receive still
+  pending, and the tray showed a finished thread as Working for hours. The ping is an
+  application message, not a WebSocket control frame, so its answer comes from bb itself,
+  through the relay and its tunnel, rather than from whichever proxy holds the TCP
+  connection. 45 s is longer than one ping interval, so a ping's answer always lands
+  before the deadline it pushes back. Both timers run only while open.
 - Reconnect with bb's own `BbRealtimeClient` backoff: 1 s initial delay, ×1.5 per
   attempt, capped at 30 s, reset on a successful open. An open counts as successful
   once its first fetch succeeds: a bb that accepts the socket and then fails every
   fetch (authentication, a shape this build cannot read) is retried at a growing
   interval, not every second.
-  Backoff, debounce, and the fetch cap run on an injected clock so they are
-  tested without sleeps.
+  Backoff, debounce, the fetch cap, the ping, and the silence timeout run on an
+  injected clock so they are tested without sleeps.
 - A socket that fails before it opens names the reason in the error row
   (`bb live updates: …`), so a moved or refused `/ws` is not a silent
   `reconnecting`; the next successful fetch clears it. A socket lost after it opened
@@ -281,7 +296,7 @@ in the app target.**
 | `BBIconCore/Server/HTTPClient.swift` | One HTTP round trip, injected; the `URLSession` one ships. |
 | `BBIconCore/Server/BBAPI.swift` | The two GETs, the open-thread request, and their failure text. |
 | `BBIconCore/Server/WebSocketTransport.swift`, `URLSessionWebSocketTransport.swift` | The socket, injected. Ported from Paseo Icon. |
-| `BBIconCore/Server/RealtimeSession.swift` | `/ws`: subscribe, invalidate, debounce, cap re-fetches, reconnect. |
+| `BBIconCore/Server/RealtimeSession.swift` | `/ws`: subscribe, invalidate, debounce, cap re-fetches, ping, silence timeout, reconnect. |
 | `BBIconCore/Store/ThreadStore.swift` | The latest snapshot and connection state. |
 | `BBIconCore/Store/ServerConnection.swift` | Server changes: stop the old session, start the new one, drop stale answers. |
 | `BBIconCore/Tray/Bucket.swift` | The bucket mapping above. Pure. |
@@ -341,6 +356,3 @@ through a machine code. What that design still defers is listed there.
 - Several bb servers at once.
 - Resolving `@project:`/`@thread:` mention tokens in titles the way bb's sidebar does.
 - Keyboard navigation in the panel (a known gap inherited from Paseo Icon).
-- Post-open liveness on `/ws`: a bb that hangs while alive keeps the socket open, and
-  the tray keeps showing its last snapshot as `connected`. A periodic ping (or a
-  bounded silence timer) would detect it.
