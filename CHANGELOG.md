@@ -7,6 +7,20 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries describe what changed for someone running the app. Refactors, tests, and
 documentation are left to the git history.
 
+## [0.2.4] — 2026-12-09
+
+bb Icon no longer gets stuck showing old threads after its connection to bb
+quietly drops.
+
+### Fixed
+
+- When watching a bb on another Mac, the connection through getbb.app could
+  drop without bb Icon noticing. The icon then kept showing whatever it last
+  saw (a thread still **Working** hours after it finished, say) until bb Icon
+  was quit and opened again. bb Icon now checks every 30 seconds that bb is
+  still answering, and after 45 seconds without a word it reconnects and
+  catches up. The same check covers a bb on this Mac that stops responding.
+
 ## [0.2.3] — 2026-12-02
 
 Catches up with bb 0.51: a child thread that just finished moves up the list as
@@ -116,7 +130,8 @@ app.**
   getbb.app/dashboard until you remove it there.
 - The menu cannot be navigated with the keyboard.
 
-[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.4
 [0.2.3]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.3
 [0.2.2]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.2
 [0.2.1]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.1
