@@ -44,7 +44,7 @@ agent can see gets tested at all.
 | `BBIconCore/Server/HTTPClient.swift` | One HTTP round trip, injected. The production client and `RedirectRefusal`, which never follows a redirect. |
 | `BBIconCore/Server/BBAPI.swift` | The paged snapshot fetch, the open-thread POST, and `BBAPIError`. |
 | `BBIconCore/Server/WebSocketTransport.swift`, `URLSessionWebSocketTransport.swift` | One WebSocket connection, injected. Ported. Its delegate refuses redirects on the upgrade, it keeps no cookies (so a `Cookie` header goes out as set), and a refused upgrade is named by its HTTP status. |
-| `BBIconCore/Server/RealtimeSession.swift` | `/ws`: an optional per-dial preparation (a remote bb's session cookie), subscribe, invalidate, debounce, re-fetch (at most once a second), reconnect, and scrubbing every dial header value out of failure text. |
+| `BBIconCore/Server/RealtimeSession.swift` | `/ws`: an optional per-dial preparation (a remote bb's session cookie), subscribe, invalidate, debounce, re-fetch (at most once a second), a ping every 30 s and a 45 s silence timeout that drops a socket gone quiet, reconnect, and scrubbing every dial header value out of failure text. |
 | `BBIconCore/Connect/ConnectCredential.swift` | `Pairing` (validated, credential redacted from every rendering) and the `PairingStore` protocol. |
 | `BBIconCore/Connect/ConnectPairing.swift` | Parse the pasted code or JSON, redeem it at getbb.app, validate the answer, name each refusal. |
 | `BBIconCore/Connect/KeychainPairingStore.swift` | The one Keychain item. `Security` only, so it is core. |
@@ -74,7 +74,9 @@ into `BBIconCore` instead.
   (unknown fields ignored, unknown status reads as idle, one bad row is dropped and named),
   and every other break must name itself in the menu: HTTP 401/403 says bb now requires
   authentication, a decode failure names the path and field, a socket that fails before
-  it opens says `bb live updates: …` (a refused upgrade names its HTTP status). For a remote
+  it opens says `bb live updates: …` (a refused upgrade names its HTTP status), and an open
+  socket that stays silent for 45 s, through a `{"type":"ping"}` every 30 s that bb answers
+  `{"type":"pong"}`, is dropped and reconnected rather than trusted. For a remote
   bb, a failing fetch or socket is followed by a probe of the relay's `/api/connect/servers`
   (also unsupported, from bb's `connect-client`), whose finding — revoked, offline,
   unreachable — replaces the `.fetch` row's text. The relay's `/api/connect/desktop-session`,
@@ -230,8 +232,10 @@ running the app. Say so plainly rather than narrating a check you did not perfor
 
 - **The panel has no keyboard navigation**, inherited from Paseo Icon's window-style panel.
   ⌘Q still works.
-- **A bb that hangs while alive looks connected.** Nothing pings `/ws` after it opens, so
-  the tray keeps its last snapshot. See the spec's Deferred list.
+- **A `/ws` that dies silently is noticed only after 45 s.** A socket can die without a
+  close or an error reaching the app (a getbb.app relay drop did, 2026-12-09), and so can a
+  bb that hangs while alive. Until the silence timeout runs out, the tray shows the last
+  snapshot as `connected`; then it reconnects and re-fetches.
 - **Opening a thread on a remote bb opens it on every client of that server.** bb's open
   endpoint has no per-client target, so a click switches bb windows on other Macs and the
   phone too. This is what `bb thread open` does, and it was accepted for v1.
