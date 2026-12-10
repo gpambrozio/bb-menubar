@@ -21,7 +21,7 @@ public enum BucketRule {
         t.archivedAt == nil && t.deletedAt == nil && t.visibility != "hidden"
     }
 
-    /// The negation of bb 0.51.0's read test,
+    /// The negation of bb 0.52.0's read test,
     /// `(e.lastReadAt??0)>=e.latestAttentionAt`. A thread never opened has no
     /// `lastReadAt` and reads as unread; equal timestamps read as read.
     public static func isUnread(_ t: ThreadRow) -> Bool {
@@ -54,7 +54,7 @@ public enum BucketRule {
     }
 
     /// Whether a Working thread is running something now, which is what lets
-    /// it draw the Working glyph. bb 0.51.0's own rule
+    /// it draw the Working glyph. bb 0.52.0's own rule
     /// (`RUNNING_RUNTIME_STATUSES` and `isThreadWorking` in the Plugin SDK's
     /// `thread-status.ts`) counts a thread as working when its runtime is
     /// running or it has background activity, and does not count
@@ -65,7 +65,7 @@ public enum BucketRule {
     }
 
     /// bb's list order, copied from `compareStandardThreads` and
-    /// `latestSortActivityAt` in bb 0.51.0's
+    /// `latestSortActivityAt` in bb 0.52.0's
     /// `plugins/thread-list/app/model/project-thread-groups.ts` (bb #8027).
     /// `active` threads come first, newest `createdAt` first, so a thread that
     /// starts a new turn keeps its place. Every other thread follows by its

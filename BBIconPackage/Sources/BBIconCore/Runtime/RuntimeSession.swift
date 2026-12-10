@@ -16,7 +16,9 @@ public enum RuntimeResolution: Equatable, Sendable {
 ///
 /// Resolution: file missing → not running; file unreadable or malformed →
 /// not running, with the error named; `pid` dead or bb.app not running → not
-/// running; otherwise running. `onChange` fires once after every `start()`
+/// running; otherwise running, with bb's local access token as it was read in
+/// the same pass. A token that changed is a different resolution, so it is
+/// news like a new port. `onChange` fires once after every `start()`
 /// and after that only when the resolution differs from the last one
 /// delivered, so a poll that finds bb where it was is silent and bb
 /// relaunching on a new port is not.
@@ -32,6 +34,7 @@ public enum RuntimeResolution: Equatable, Sendable {
 @MainActor
 public final class RuntimeSession {
     private let readFile: @Sendable () throws -> Data?
+    private let readAccessToken: @Sendable () throws -> Data?
     private let isProcessAlive: (Int32) -> Bool
     private let isAppRunning: () -> Bool
     private let watch: (@escaping () -> Void) -> () -> Void
@@ -56,6 +59,10 @@ public final class RuntimeSession {
     ///   - readFile: the runtime file's bytes, or nil when it does not exist.
     ///     Runs on a global dispatch queue; a throw is reported as a named
     ///     error. While it runs, further reads wait for it, so it must return.
+    ///   - readAccessToken: bb's local access token file's bytes, or nil when
+    ///     it does not exist. Read right after a runtime file that exists, on
+    ///     the same queue and under the same rules; a throw makes the token
+    ///     unusable, named, and never stops bb counting as running.
     ///   - isProcessAlive: whether the file's `pid` is a live process.
     ///   - isAppRunning: whether bb.app is running.
     ///   - watch: starts watching the file; returns the stop function.
@@ -65,6 +72,7 @@ public final class RuntimeSession {
     ///   - pollInterval: safety net for events the watch misses. Zero disables it.
     public init(
         readFile: @escaping @Sendable () throws -> Data?,
+        readAccessToken: @escaping @Sendable () throws -> Data? = { nil },
         isProcessAlive: @escaping (Int32) -> Bool,
         isAppRunning: @escaping () -> Bool,
         watch: @escaping (@escaping () -> Void) -> () -> Void,
@@ -75,6 +83,7 @@ public final class RuntimeSession {
         pollInterval: Duration = .seconds(30)
     ) {
         self.readFile = readFile
+        self.readAccessToken = readAccessToken
         self.isProcessAlive = isProcessAlive
         self.isAppRunning = isAppRunning
         self.watch = watch
@@ -149,27 +158,38 @@ public final class RuntimeSession {
         rereadPending = false
         let generation = self.generation
         let readFile = self.readFile
+        let readAccessToken = self.readAccessToken
         Task { @MainActor [weak self] in
-            let outcome = await Self.read(readFile)
-            self?.finishRead(outcome, generation: generation)
+            let (outcome, access) = await Self.read(readFile, readAccessToken)
+            self?.finishRead(outcome, access: access, generation: generation)
         }
     }
 
-    /// Runs `readFile` on a global queue. Not `Task.detached`: that would
-    /// block one of Swift concurrency's few pool threads for as long as the
-    /// file system takes, where a dispatch queue can add a thread.
-    private nonisolated static func read(_ readFile: @escaping @Sendable () throws -> Data?) async -> Result<Data?, any Error> {
+    /// Runs `readFile`, then `readAccessToken` when there was a runtime file
+    /// to go with it, on a global queue. Not `Task.detached`: that would block
+    /// one of Swift concurrency's few pool threads for as long as the file
+    /// system takes, where a dispatch queue can add a thread.
+    private nonisolated static func read(
+        _ readFile: @escaping @Sendable () throws -> Data?,
+        _ readAccessToken: @escaping @Sendable () throws -> Data?
+    ) async -> (Result<Data?, any Error>, LocalAccess) {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: Result { try readFile() })
+                let outcome = Result { try readFile() }
+                let access: LocalAccess = if case .success(.some) = outcome {
+                    LocalAccess.load(readAccessToken)
+                } else {
+                    .absent
+                }
+                continuation.resume(returning: (outcome, access))
             }
         }
     }
 
-    private func finishRead(_ outcome: Result<Data?, any Error>, generation: Int) {
+    private func finishRead(_ outcome: Result<Data?, any Error>, access: LocalAccess, generation: Int) {
         guard running, generation == self.generation else { return }
         readInFlight = false
-        let resolution = resolve(outcome)
+        let resolution = resolve(outcome, access: access)
         if resolution != lastDelivered {
             lastDelivered = resolution
             onChange(resolution)
@@ -185,7 +205,7 @@ public final class RuntimeSession {
         if rereadPending { startRead() }
     }
 
-    private func resolve(_ outcome: Result<Data?, any Error>) -> RuntimeResolution {
+    private func resolve(_ outcome: Result<Data?, any Error>, access: LocalAccess) -> RuntimeResolution {
         let data: Data
         switch outcome {
         case .failure(let error):
@@ -205,6 +225,6 @@ public final class RuntimeSession {
         // dead, or reused by something else while bb.app is not running;
         // either way there is no server to dial.
         guard isProcessAlive(info.pid), isAppRunning() else { return .notRunning(error: nil) }
-        return .running(info)
+        return .running(info.with(access))
     }
 }

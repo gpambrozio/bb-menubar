@@ -1,16 +1,26 @@
 import Foundation
 
-/// What bb.app says about itself in its runtime file: the process that wrote
-/// it and the server it serves.
+/// What bb.app says about itself in its runtime file — the process that wrote
+/// it and the server it serves — and the local access token beside it, read
+/// with it (see `LocalAccessToken`).
 public struct RuntimeInfo: Equatable, Sendable {
     public let pid: Int32
     public let serverURL: URL
     public let version: String?
+    /// `.absent` as parsed: `RuntimeSession` fills it in from the token
+    /// file, which it reads alongside.
+    public let localAccess: LocalAccess
 
-    public init(pid: Int32, serverURL: URL, version: String?) {
+    public init(pid: Int32, serverURL: URL, version: String?, localAccess: LocalAccess = .absent) {
         self.pid = pid
         self.serverURL = serverURL
         self.version = version
+        self.localAccess = localAccess
+    }
+
+    /// The same, with `localAccess` replaced.
+    func with(_ localAccess: LocalAccess) -> RuntimeInfo {
+        RuntimeInfo(pid: pid, serverURL: serverURL, version: version, localAccess: localAccess)
     }
 }
 
@@ -32,7 +42,7 @@ public enum RuntimeFileError: MessageError {
 ///
 ///     { "entryPath": "…/bb-app-bridge.mjs", "pid": 16746,
 ///       "serverUrl": "http://127.0.0.1:38886", "startedAt": "…",
-///       "surface": "desktop", "version": "0.51.0" }
+///       "surface": "desktop", "version": "0.52.0" }
 ///
 /// Only `pid` and `serverUrl` are required. Every other field is ignored, so
 /// a bb that adds one does not break discovery.
@@ -48,6 +58,27 @@ public enum RuntimeFile {
     /// temp file of an atomic write, whose rename is the event that matters.
     public static func isRuntimeFileEvent(_ path: String) -> Bool {
         (path as NSString).lastPathComponent.hasPrefix("bb-app-runtime")
+    }
+
+    /// Whether a watch event under `directory(home:)` is for one of the two
+    /// files read there: the runtime file or bb's local access token.
+    public static func isWatchedFileEvent(_ path: String) -> Bool {
+        isRuntimeFileEvent(path) || LocalAccessToken.isTokenFileEvent(path)
+    }
+
+    /// The bytes of the file at `path`, or nil when it does not exist. Any
+    /// other failure — permissions, a directory where the file should be —
+    /// throws, so it can be named. Blocking: call it off the main thread.
+    public static func contentsIfPresent(atPath path: String) throws -> Data? {
+        do {
+            return try Data(contentsOf: URL(fileURLWithPath: path))
+        } catch {
+            let nsError = error as NSError
+            let missing = (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError)
+                || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT))
+            if missing { return nil }
+            throw error
+        }
     }
 
     private static let pidRange = "from 1 to \(Int32.max)"

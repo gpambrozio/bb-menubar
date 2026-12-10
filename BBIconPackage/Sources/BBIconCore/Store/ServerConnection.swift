@@ -3,8 +3,10 @@ import Foundation
 /// The one bb server the tray watches: where it is, and what to send with
 /// every request to it.
 enum ServerTarget: Equatable {
-    /// This Mac's own bb, from the runtime file. Loopback, no headers.
-    case local(URL)
+    /// This Mac's own bb, from the runtime file, and the local access token
+    /// read beside it, if any. A new token is a new target even at the same
+    /// address, as a new pairing is.
+    case local(URL, token: LocalAccessToken?)
     /// The paired remote bb, through the getbb.app relay, which accepts the
     /// pairing's credential in `x-bb-connect-machine` on HTTP requests, and a
     /// desktop session cookie minted with it on the `/ws` upgrade. A new
@@ -14,21 +16,29 @@ enum ServerTarget: Equatable {
 
     var url: URL {
         switch self {
-        case .local(let url): url
+        case .local(let url, _): url
         case .remote(let pairing): pairing.serverURL
         }
     }
 
+    /// What rides on every request and `/ws` upgrade. For this Mac's bb, the
+    /// local access token as bb's CLI sends it, and only to a loopback host:
+    /// a runtime file that names any other host gets nothing, whatever the
+    /// token file holds. Nothing without a token, which is every bb before
+    /// 0.52.0. For a remote bb, the relay's credential; never the local token.
     var headers: [String: String] {
         switch self {
+        case .local(let url, let token?) where LocalAccessToken.isLoopback(url):
+            [LocalAccessToken.headerName: token.authorization]
         case .local: [:]
         case .remote(let pairing): [ConnectHealth.credentialHeader: pairing.credential]
         }
     }
 
-    /// What each `/ws` dial must ask for first: nothing for this Mac's bb; a
-    /// fresh desktop session for a remote one, since the relay refuses the
-    /// machine header on an upgrade (see `ConnectSession`).
+    /// What each `/ws` dial must ask for first: nothing for this Mac's bb,
+    /// whose token is fixed for the target's life; a fresh desktop session
+    /// for a remote one, since the relay refuses the machine header on an
+    /// upgrade (see `ConnectSession`).
     func prepareDial(http: any HTTPClient) -> RealtimeSession.DialPreparation? {
         switch self {
         case .local: nil
@@ -63,7 +73,10 @@ enum ServerTarget: Equatable {
 ///
 /// For a remote target, a failing fetch or socket is followed by a
 /// `ConnectHealth` probe of the relay, whose finding names the failure in
-/// the `.fetch` row (see `probeIfRemote`).
+/// the `.fetch` row (see `probeIfRemote`). For a local one, it is followed by
+/// `onLocalFailure`, so bb's files are read again: a bb that restarted or
+/// got a new local access token, and refused the old one with a 401, is
+/// found without waiting for the poll (see `recheckIfLocal`).
 ///
 /// Realtime sessions have no cleanup in `deinit`, so the owner must call
 /// `stop()` when done: it stops the current session, if any.
@@ -107,6 +120,14 @@ public final class ServerConnection {
     /// The probe in flight, if any. Only one runs at a time.
     private var probeTask: Task<Void, Never>?
 
+    /// Asks for bb's runtime file and local access token to be read again.
+    /// The owner points it at `RuntimeSession.refresh()`, whose debounce and
+    /// one-read-at-a-time rule bound how often that happens. It is called on
+    /// each failed attempt of the session (twice for one that is both lost
+    /// and named, which the debounce makes one read), and the session backs
+    /// off between attempts.
+    public var onLocalFailure: (() -> Void)?
+
     public init(
         store: ThreadStore,
         http: any HTTPClient,
@@ -124,13 +145,14 @@ public final class ServerConnection {
 
     /// Follows `RuntimeSession`'s answer. A running local bb is the target;
     /// one that is not running hands over to the pairing, if there is one.
-    /// The `.runtime` row says only whether the runtime file could be read,
-    /// whichever server ends up in use.
+    /// The `.runtime` row says whether the runtime file could be read,
+    /// whichever server ends up in use, and, for a running bb, whether a local
+    /// access token file that exists could be used.
     public func apply(_ resolution: RuntimeResolution) {
         runtime = resolution
         switch resolution {
-        case .running:
-            store.setError(.runtime, nil)
+        case .running(let info):
+            store.setError(.runtime, info.localAccess.problem)
         case .notRunning(let error):
             store.setError(.runtime, error)
         }
@@ -152,7 +174,7 @@ public final class ServerConnection {
         case nil:
             return nil
         case .running(let info):
-            return .local(info.serverURL)
+            return .local(info.serverURL, token: info.localAccess.token)
         case .notRunning:
             return pairing.map { .remote($0) }
         }
@@ -253,22 +275,26 @@ public final class ServerConnection {
         session.start()
     }
 
-    /// `text` without a remote target's credential in it. Every `.fetch` and
-    /// `.open` row passes through here: they carry what a transport, a
-    /// server, or the relay said — a `/ws` close reason among them — and none
-    /// of those is trusted not to echo the header it was sent.
+    /// `text` without the target's secret in it: a remote target's
+    /// credential, or a local one's access token. Every `.fetch` and `.open`
+    /// row passes through here: they carry what a transport, a server, or the
+    /// relay said — a `/ws` close reason among them — and none of those is
+    /// trusted not to echo the header it was sent.
     static func scrub(_ text: String, for target: ServerTarget?) -> String {
-        guard case .remote(let pairing) = target else { return text }
-        return scrubbing(pairing.credential, from: text)
+        switch target {
+        case .remote(let pairing)?: scrubbing(pairing.credential, from: text)
+        case .local(_, let token?)?: token.scrubbed(from: text)
+        case .local(_, nil)?, nil: text
+        }
     }
 
-    // MARK: - Naming a remote failure
+    // MARK: - Following a failure
 
     private func sessionReported(_ status: ConnectionStatus) {
         store.setStatus(status)
         // Losing the connection is a failure even when nothing names it: a
         // socket that closes after it opened reports only this.
-        if status == .reconnecting { probeIfRemote() }
+        if status == .reconnecting { investigateFailure() }
     }
 
     /// The session's fetch or socket error, or nil after a fetch that
@@ -281,7 +307,7 @@ public final class ServerConnection {
             // A fetch that fails while connected is followed at once by
             // `reconnecting`, which probes; this is the path for the attempts
             // after that, which fail without the status changing again.
-            probeIfRemote()
+            investigateFailure()
         }
         showFetchError()
     }
@@ -297,6 +323,24 @@ public final class ServerConnection {
     /// way it clears the error it replaced.
     private func showFetchError() {
         store.setError(.fetch, probeMessage ?? sessionError)
+    }
+
+    /// A failure the session reported: a remote target asks the relay, a
+    /// local one has bb's files read again.
+    private func investigateFailure() {
+        probeIfRemote()
+        recheckIfLocal()
+    }
+
+    /// Asks for bb's runtime file and local access token to be read again,
+    /// for a local target that is failing. A 401 from a bb that requires
+    /// sign-in is such a failure, on a fetch or on the `/ws` upgrade, and so
+    /// is the lost socket of a bb that restarted. A read that finds what it
+    /// found before is silent; one that finds a new token or port changes the
+    /// target, and the next session sends what it found.
+    private func recheckIfLocal() {
+        guard case .local = target else { return }
+        onLocalFailure?()
     }
 
     /// Asks the relay what is wrong, for a remote target that is failing.

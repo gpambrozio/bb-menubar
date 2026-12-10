@@ -7,6 +7,23 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries describe what changed for someone running the app. Refactors, tests, and
 documentation are left to the git history.
 
+## [Unreleased]
+
+Keeps working when bb is set to require sign-in.
+
+### Fixed
+
+- With **Require sign-in** turned on in bb 0.52 (Settings → Devices), bb Icon was
+  refused by the bb on this Mac and its menu showed only "bb now requires
+  authentication". It now presents the local access token bb keeps for programs
+  on this Mac, as bb's own command-line tool does, and only to the bb on this
+  Mac. There is nothing to set up, and with sign-in not required nothing changes.
+
+### Changed
+
+- Built against bb 0.52.0, checked against its sources and against a fresh
+  bb 0.52.0 started just for the test, with sign-in required and without.
+
 ## [0.2.4] — 2026-12-09
 
 bb Icon no longer gets stuck showing old threads after its connection to bb

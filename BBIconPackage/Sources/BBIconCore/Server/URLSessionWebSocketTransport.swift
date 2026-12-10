@@ -2,9 +2,9 @@ import Foundation
 
 /// `WebSocketTransport` over `URLSessionWebSocketTask`. Ported from
 /// paseo-menubar unchanged but for the protocol's name and its handling of
-/// cookies. A local bb's `/ws` needs no headers; a remote one's upgrade
-/// carries the relay's session cookie (and the machine credential) in the
-/// request's headers. bb's `/ws` needs no subprotocols; the request still
+/// cookies. A local bb's `/ws` carries at most its local access token; a
+/// remote one's upgrade carries the relay's session cookie (and the machine
+/// credential) in the request's headers. bb's `/ws` needs no subprotocols; the request still
 /// carries them so the port stays a port.
 @MainActor
 public final class URLSessionWebSocketTransport: WebSocketTransport {

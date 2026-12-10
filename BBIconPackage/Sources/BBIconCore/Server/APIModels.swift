@@ -1,6 +1,6 @@
 import Foundation
 
-// The slice of bb 0.51.0's `/api/v1/threads` and `/api/v1/projects` rows this
+// The slice of bb 0.52.0's `/api/v1/threads` and `/api/v1/projects` rows this
 // app reads. These routes are bb internals, not the Plugin SDK, so decoding is
 // lenient by design: unknown fields are ignored, an unknown status reads as
 // idle, and a key bb may omit falls back to a documented default. A row that
@@ -68,10 +68,10 @@ public struct ThreadActivity: Decodable, Equatable, Sendable {
 /// What bb shows a thread doing, which can differ from its `status`. Since bb
 /// 0.45 a thread whose machine went offline keeps `status: "active"` until the
 /// machine reconnects, and bb shows it as `waiting-for-host`
-/// (`resolveThreadRuntimeStateFromLatestSession` in bb 0.51.0's
+/// (`resolveThreadRuntimeStateFromLatestSession` in bb 0.52.0's
 /// `thread-runtime-display.ts`). Since bb 0.51 it also says why a thread
 /// failed: `failure` is `"provisioning"` when the thread's environment was
-/// never created (`threadFailureKindValues` in bb 0.51.0's
+/// never created (`threadFailureKindValues` in bb 0.52.0's
 /// `packages/domain/src/thread-failure-kind.ts`). Those two values are the
 /// only ones this app reads; any other, and a row with no `runtime`, changes
 /// nothing.

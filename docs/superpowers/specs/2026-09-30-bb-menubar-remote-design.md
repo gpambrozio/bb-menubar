@@ -8,7 +8,11 @@ known. Amended 2026-11-12 for bb 0.49.0: bb 0.45 removed the `mobileApp` experim
 the experiment step. The relay surfaces below were re-checked against bb 0.49.0 and are
 unchanged; their file and line citations remain 0.44.0's. Re-checked 2026-12-02 against
 bb 0.51.0: `/api/connect/servers`, the desktop session, and redeem are unchanged on the
-relay, and bb's own client still reads their answers the same way.
+relay, and bb's own client still reads their answers the same way. Re-checked 2026-12-10
+against bb 0.52.0's sources: unchanged again (the relay only adds `GET /health` as a
+machine path), and a relay request never meets bb 0.52.0's sign-in gate, which applies only
+to direct requests. bb's local access token (see the original design) is never sent to a
+remote bb or the relay.
 
 This amends `2026-09-29-bb-menubar-design.md` and lifts one item from its Deferred list:
 "a bb.app connected to a **remote** bb server (bb Connect)". Where this document is silent,

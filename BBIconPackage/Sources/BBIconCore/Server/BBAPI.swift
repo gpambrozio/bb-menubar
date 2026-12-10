@@ -22,13 +22,14 @@ public enum BBAPIError: MessageError, Equatable {
     }
 }
 
-/// bb 0.51.0's HTTP surface, as far as this app uses it: the snapshot reads
+/// bb 0.52.0's HTTP surface, as far as this app uses it: the snapshot reads
 /// and the open-thread request `bb thread open` makes.
 ///
 /// A server target is a base URL plus `headers`, which ride on every request:
-/// none for this Mac's own bb, the relay's `x-bb-connect-machine` credential
-/// for a remote one. bb Icon sets no `Origin` of its own; bb's browser guard
-/// passes a request without one. A header value may be a credential, so a
+/// this Mac's own bb's local access token as `Authorization: Bearer …`, when
+/// it has one (see `LocalAccessToken`), the relay's `x-bb-connect-machine`
+/// credential for a remote one. bb Icon sets no `Origin` of its own; bb's
+/// browser guard passes a request without one. A header value may be a credential, so a
 /// description, debug description, or `dump` of a `BBAPI` names the header
 /// fields and never their values.
 public struct BBAPI: Sendable {
@@ -92,7 +93,7 @@ public struct BBAPI: Sendable {
     /// `bb thread open <id>` does. bb answers how many clients it reached;
     /// none is an error, because the click did nothing the user can see.
     ///
-    /// bb 0.51.0 counts every connected `/ws` socket in `delivered`, bb Icon's
+    /// bb 0.52.0 counts every connected `/ws` socket in `delivered`, bb Icon's
     /// own realtime socket included, so the count is an upper bound on the
     /// windows that navigated. `.noWindow` is still right when it fires, but
     /// it fires only when nothing at all is connected.

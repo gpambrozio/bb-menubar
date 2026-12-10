@@ -12,7 +12,7 @@ struct APIModelsTests {
         try JSONDecoder().decode(LenientList<ThreadRow>.self, from: Data(json.utf8))
     }
 
-    @Test("a page in bb 0.51.0's shape decodes every row")
+    @Test("a page in bb 0.52.0's shape decodes every row")
     func decodesRecordedThreadsPage() throws {
         let data = try fixture("threads-page")
         let raw = try #require(try JSONSerialization.jsonObject(with: data) as? [Any])
@@ -23,8 +23,9 @@ struct APIModelsTests {
         #expect(list.elements.contains { $0.lastReadAt == nil })
         #expect(list.elements.contains { $0.status == .active })
         #expect(list.elements.contains { $0.activity.isBusy })
-        // bb 0.51.0 sends a runtime on every row, a status change time on
-        // every row, and a parent on a child.
+        // bb 0.52.0 sends a runtime on every row, a status change time on
+        // every row, and a parent on a child. Its `workEnvironmentIds`, new in
+        // 0.52.0, is in the fixture and ignored.
         #expect(list.elements.allSatisfy { $0.runtime.displayStatus != nil })
         #expect(list.elements.allSatisfy { $0.statusChangedAt != nil })
         #expect(list.elements.contains { $0.parentThreadId != nil })
@@ -35,7 +36,7 @@ struct APIModelsTests {
 
     @Test("a thread whose environment was never created decodes as a provisioning failure")
     func provisioningFailureDecodes() throws {
-        // The shape bb 0.51.0's `threadStatusRuntimeState` gives a thread
+        // The shape bb 0.52.0's `threadStatusRuntimeState` gives a thread
         // whose provisioning failed.
         let list = try decodeThreads("""
         [{"id":"thr_a","projectId":"proj_a","status":"error","latestAttentionAt":1,"createdAt":1,
@@ -76,7 +77,7 @@ struct APIModelsTests {
 
     @Test("a thread whose machine is offline decodes as waiting for its host")
     func waitingForHostDecodes() throws {
-        // The shape bb 0.51.0's `resolveThreadRuntimeStateFromLatestSession`
+        // The shape bb 0.52.0's `resolveThreadRuntimeStateFromLatestSession`
         // gives an active thread whose host is disconnected.
         let list = try decodeThreads("""
         [{"id":"thr_a","projectId":"proj_a","status":"active","latestAttentionAt":1,"createdAt":1,
@@ -180,7 +181,7 @@ struct APIModelsTests {
         #expect(list.failures.first?.hasPrefix("item 0: ") == true)
     }
 
-    @Test("the project list recorded from bb 0.44.0, unchanged in 0.51.0, decodes with no failures")
+    @Test("the project list recorded from bb 0.44.0, unchanged in 0.52.0, decodes with no failures")
     func decodesRecordedProjects() throws {
         let list = try JSONDecoder().decode(LenientList<ProjectRow>.self, from: try fixture("projects"))
         #expect(list.failures.isEmpty)

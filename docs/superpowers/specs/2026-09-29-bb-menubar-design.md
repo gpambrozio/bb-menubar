@@ -10,7 +10,10 @@ a child thread sorts by the later of its attention and its last status change as
 sidebar now does, and a Failed row whose thread's environment was never created says
 `setup failed`. Amended 2026-12-09: an open `/ws` is checked for life — a ping every
 30 s and a 45 s silence timeout — after a relay drop left one dead without a close and the
-tray `connected` on a stale snapshot; the item leaves the Deferred list.
+tray `connected` on a stale snapshot; the item leaves the Deferred list. Amended
+2026-12-10 for bb 0.52.0: the pin moves to 0.52.0, and bb Icon sends this Mac's bb the
+local access token bb keeps in `~/.bb/local-access-token`, as bb's own CLI does, so a bb
+set to require sign-in still lets it in (see "Local access token" below).
 
 bb Icon is a macOS menu-bar indicator for [bb](https://getbb.app) threads. It shows
 whether any thread needs you, and opens a thread in the bb desktop app on click. It is a
@@ -66,7 +69,7 @@ A thread is **unread** when `(lastReadAt ?? 0) < latestAttentionAt`. This is the
 negation of bb's own read test, copied from the bb 0.44.0 web app bundle:
 `function x_(e){return(e.lastReadAt??0)>=e.latestAttentionAt}`. bb 0.49.0's bundle has the
 same test under another name: `function bh(e){return(e.lastReadAt??0)>=e.latestAttentionAt}`,
-and bb 0.51.0's sources have it as `(entry.lastReadAt ?? 0) >= entry.latestAttentionAt` in
+and bb 0.52.0's sources have it as `(entry.lastReadAt ?? 0) >= entry.latestAttentionAt` in
 `apps/app/src/lib/plugin-sidebar-hooks.ts`.
 
 Each remaining thread lands in exactly one bucket, first match wins:
@@ -87,10 +90,10 @@ is a single pure function with its own test table.
 interrupts its threads, so a thread whose machine went offline mid-turn keeps
 `status: "active"` until the machine reconnects, and bb reports
 `runtime.displayStatus: "waiting-for-host"` for it (`resolveThreadRuntimeStateFromLatestSession`
-in bb 0.51.0's `apps/server/src/services/threads/thread-runtime-display.ts`). `runtime` is
+in bb 0.52.0's `apps/server/src/services/threads/thread-runtime-display.ts`). `runtime` is
 decoded leniently: absent, or any other `displayStatus`, changes nothing. Such a thread
 stays in **Working** by rule 4 — it will resume when its machine comes back — and its row
-says `machine offline`. It is not *running*, though: bb 0.51.0's own rule
+says `machine offline`. It is not *running*, though: bb 0.52.0's own rule
 (`RUNNING_RUNTIME_STATUSES` and `isThreadWorking` in the Plugin SDK's
 `src/internal/thread-status.ts`) counts `waiting-for-host` as not running, and still counts
 background activity. So a Working thread **runs now** when its `status` is one of rule 4's
@@ -113,7 +116,7 @@ bb.app writes `~/.bb/bb-app-runtime.json` while it runs:
 ```json
 { "entryPath": "…/bb-app-bridge.mjs", "pid": 16746,
   "serverUrl": "http://127.0.0.1:38886", "startedAt": "…",
-  "surface": "desktop", "version": "0.51.0" }
+  "surface": "desktop", "version": "0.52.0" }
 ```
 
 bb Icon reads it, watches it with FSEvents (the same watch-and-debounce machinery as
@@ -123,7 +126,45 @@ Paseo Icon's registry session), and treats bb as **running** when the file parse
 only from this file — there is no configuration, no `BB_SERVER_URL`, no pairing.
 *Amended by `2026-09-30-bb-menubar-remote-design.md`:* the runtime file, then bb Icon's
 own bb Connect pairing — nothing else. This Mac's bb always wins; the paired remote bb is
-watched only while no local bb is running.
+watched only while no local bb is running. *Amended 2026-12-10:* bb's local access token,
+read beside the runtime file, is the one other file read; it says how to get in, never
+which server.
+
+### Local access token
+
+*Added 2026-12-10, for bb 0.52.0.* bb 0.52.0 can require sign-in on its API and `/ws`
+(bb PR #8146): with the `serverRoutes` experiment and Settings → Devices → Require sign-in
+both on (both are off by default), it trusts no request for its loopback address, and
+answers 401 `unauthenticated` to a request without a credential. Programs on the server
+machine present the local token instead. bb Icon does exactly what bb's own CLI does
+(`resolveServerAuthorization` in `apps/cli/src/server-auth.ts`, `readLocalAccessTokenSync`
+in `packages/config/src/local-access-token.ts`):
+
+- **The token.** `<data dir>/local-access-token`, mode 0600, which bb's server reads at
+  every start and creates with a fresh 32-byte secret when it is missing
+  (`readOrCreateSecretFile`); it outlives restarts. The token is `bbl_` plus the file's
+  contents, trimmed; an empty file is no token.
+- **Where it goes.** `Authorization: Bearer bbl_…` on every `/api/v1` request and every
+  `/ws` upgrade to this Mac's bb, only when the runtime file's `serverUrl` host is
+  loopback as bb's `isLoopbackHostname` defines it: `localhost`, 127.0.0.0/8, or `::1`.
+  Never to any other host, never to a remote bb, never through the bb Connect relay.
+- **No token.** No file — every bb before 0.52.0 — sends nothing, which is how bb Icon has
+  always talked to bb. A file that exists but cannot be read, or is not one line of
+  visible ASCII, sends nothing and is named in the runtime error row.
+- **Harmless when not required.** With sign-in optional, bb lets a request without a
+  credential in and ignores a stale or foreign token, so the token is sent whenever there
+  is one.
+- **Re-reading.** The token is read with the runtime file, after one that exists: at
+  start, on a watch event for either file, on the 30 s poll, and on every failure of a
+  local session — a 401 on a fetch or on the `/ws` upgrade, a lost socket — debounced as
+  any re-read is, so a session's backoff bounds it. A token that differs from the one in
+  use is a new server: the session is replaced, as for a new port.
+- **A password.** It gives full owner access to this Mac's bb. It lives only in memory;
+  every rendering of it is redacted, header values are never printed, and the
+  `.fetch` and `.open` rows are scrubbed of it.
+- **A 401 anyway** — the token is missing, unreadable, or refused — still reads "bb now
+  requires authentication" in the `.fetch` row, or `bb live updates: the server refused
+  the connection (HTTP 401)` for the socket.
 
 Only one bb server is watched at a time. A bb.app on this Mac pointed at a remote server
 is not followed; bb Icon pairs with that server as its own device instead (see the remote
@@ -141,7 +182,8 @@ design).
   `Not all threads shown` note — the menu never presents a subset as the whole.
 - `GET {serverUrl}/api/v1/projects` → array with `id` and `name`, for row labels.
 
-Both answer on loopback without credentials in bb 0.51.0. Decoding is lenient: unknown
+Both answer on loopback without credentials in bb 0.52.0 unless it requires sign-in;
+then they need the local access token (see "Local access token"). Decoding is lenient: unknown
 fields are ignored, unknown enum values map to a documented default, and one thread
 that fails to decode is dropped and named in the error row — it never costs the rest.
 
@@ -162,7 +204,7 @@ URL's path; `http→ws`, `https→wss`). bb Icon does the same:
   invalidations that arrive while one runs or waits cost exactly one more.
 - On every (re)connect, re-fetch unconditionally and at once, whatever the
   once-per-second cap — invalidations sent while disconnected are lost.
-- While open, send `{"type":"ping"}` every 30 s; bb 0.51.0 answers `{"type":"pong"}`
+- While open, send `{"type":"ping"}` every 30 s; bb 0.52.0 answers `{"type":"pong"}`
   (`case "ping"` in its realtime message handler). Any frame at all — a pong, an
   invalidation, one bb Icon ignores — proves the socket alive. When none has arrived for
   45 s, the socket is lost: it is closed, so none of its late callbacks land, the status
@@ -188,7 +230,7 @@ URL's path; `http→ws`, `https→wss`). bb Icon does the same:
   is a bb restart and reads only as `reconnecting`.
 
 This protocol is an **unsupported surface**: `/api/v1` and `/ws` are bb internals, not
-the Plugin SDK. The app is pinned to what bb 0.51.0 does, in the same way Paseo Icon is
+the Plugin SDK. The app is pinned to what bb 0.52.0 does, in the same way Paseo Icon is
 pinned to the Paseo wire and registry. When bb changes them, the failure must name
 itself: HTTP 401/403 → "bb now requires authentication", a decode failure names the
 field, a WebSocket close is a reconnecting state, not silence.
@@ -227,7 +269,7 @@ Quit bb Icon            ⌘Q
   any other value changes nothing. A read thread with that failure is in Done, where it
   carries no note: the user has already seen it.
 - Rows within a section use bb's own list order, copied from `compareStandardThreads`
-  and `latestSortActivityAt` in bb 0.51.0's
+  and `latestSortActivityAt` in bb 0.52.0's
   `plugins/thread-list/app/model/project-thread-groups.ts`: `active` threads first, by
   `createdAt` descending; then every other thread by its sort time descending, then
   `createdAt` descending; `id` ascending breaks any remaining tie. The `active` step
@@ -272,7 +314,7 @@ A row click:
 A failed request, a non-2xx status, or `delivered == 0` is named in the error row
 ("bb had no open window to show the thread in"). The request reaches every connected
 bb client, not only this Mac's window — the same behaviour as `bb thread open`.
-bb 0.51.0 counts every connected `/ws` socket in `delivered`, bb Icon's own realtime
+bb 0.52.0 counts every connected `/ws` socket in `delivered`, bb Icon's own realtime
 socket included, so the count overstates the windows that navigated. `delivered == 0`
 still means no window saw the click, but it only happens when nothing at all is
 connected.
@@ -325,10 +367,14 @@ stays for deterministic timer tests.
   carries thread fields against 0.49.0's sources (`parentNotifications` added;
   `activity.activeGoalCount` and `runtime.hostReconnectGraceExpiresAt` removed); the
   project list is unchanged. The thread page then gained 0.51.0's `statusChangedAt` and
-  `runtime.failure`, checked against a live, throwaway 0.51.0.
+  `runtime.failure`, checked against a live, throwaway 0.51.0, and 0.52.0's
+  `workEnvironmentIds`, which bb Icon ignores.
 - **vitest** for `scripts/` (icon generator, bundler), as in Paseo Icon.
 - An opt-in live test against the developer's running bb (loopback), skipped by
-  default.
+  default. It runs the production chain — runtime file and token through
+  `RuntimeSession`, `ServerConnection` over real HTTP and `/ws` — and, against a
+  throwaway bb with sign-in required, checks both that the token gets in and that bb
+  refuses bb Icon without it.
 - The menu bar itself — glyph rendering at Retina scale, click-through, the login item
   — is verifiable only by a human running the app. Reports say so rather than
   narrating a check that was not performed.
