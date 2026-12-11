@@ -7,7 +7,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries describe what changed for someone running the app. Refactors, tests, and
 documentation are left to the git history.
 
-## [Unreleased]
+## [0.2.5] — 2026-12-10
 
 Keeps working when bb is set to require sign-in.
 
@@ -150,7 +150,8 @@ app.**
   getbb.app/dashboard until you remove it there.
 - The menu cannot be navigated with the keyboard.
 
-[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.5
 [0.2.4]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.4
 [0.2.3]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.3
 [0.2.2]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.2
