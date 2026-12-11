@@ -1,7 +1,7 @@
 {
   "name": "bb-menubar",
   "productName": "bb Icon",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Menu-bar indicator for bb threads",
   "author": "Gustavo Ambrozio",
   "license": "AGPL-3.0-or-later",
