@@ -36,14 +36,15 @@ agent can see gets tested at all.
 | `BBIconCore/ErrorText.swift` | `MessageError` and `errorText`, the one narrowing every failure path shares. |
 | `BBIconCore/ClockTimer.swift` | The clock-driven timer both sessions use for debounce, backoff, and polling. |
 | `BBIconCore/ResourceBundleLocator.swift` | Finding the app target's resource bundle (the tray icons) without `Bundle.module`, in a fixed order, nil when absent. |
-| `BBIconCore/Runtime/RuntimeFile.swift` | Parse `~/.bb/bb-app-runtime.json`. No I/O. |
-| `BBIconCore/Runtime/RuntimeSession.swift` | Watch, debounce, poll, liveness, the "not running" state. |
+| `BBIconCore/Runtime/RuntimeFile.swift` | Parse `~/.bb/bb-app-runtime.json`, rewriting an IPv4 host as WHATWG's `new URL` does, and `contentsIfPresent`, the one read (nil when missing; a regular file up to a size limit, else named) both of bb's files go through. |
+| `BBIconCore/Runtime/LocalAccessToken.swift` | bb's local access token (`~/.bb/local-access-token`): parsing it as bb does, the loopback test it is sent under, and redacting it from every rendering. |
+| `BBIconCore/Runtime/RuntimeSession.swift` | Watch, debounce, poll, liveness, the "not running" state, and reading the local access token beside a runtime file. |
 | `BBIconCore/Runtime/DirectoryWatcher.swift` | Keeping the directory watch attached. |
 | `BBIconCore/Runtime/FSEventsWatch.swift` | The production watch: FSEvents with file-level events. Ported. |
 | `BBIconCore/Server/APIModels.swift` | Lenient thread and project rows. |
-| `BBIconCore/Server/HTTPClient.swift` | One HTTP round trip, injected. The production client and `RedirectRefusal`, which never follows a redirect. |
+| `BBIconCore/Server/HTTPClient.swift` | One HTTP round trip, injected. The production client, `RedirectRefusal`, which never follows a redirect, and `LoopbackDial`, which turns every proxy off for a loopback URL. |
 | `BBIconCore/Server/BBAPI.swift` | The paged snapshot fetch, the open-thread POST, and `BBAPIError`. |
-| `BBIconCore/Server/WebSocketTransport.swift`, `URLSessionWebSocketTransport.swift` | One WebSocket connection, injected. Ported. Its delegate refuses redirects on the upgrade, it keeps no cookies (so a `Cookie` header goes out as set), and a refused upgrade is named by its HTTP status. |
+| `BBIconCore/Server/WebSocketTransport.swift`, `URLSessionWebSocketTransport.swift` | One WebSocket connection, injected. Ported. Its delegate refuses redirects on the upgrade, it keeps no cookies (so a `Cookie` header goes out as set), a refused upgrade is named by its HTTP status, and a loopback upgrade goes through no proxy. |
 | `BBIconCore/Server/RealtimeSession.swift` | `/ws`: an optional per-dial preparation (a remote bb's session cookie), subscribe, invalidate, debounce, re-fetch (at most once a second), a ping every 30 s and a 45 s silence timeout that drops a socket gone quiet, reconnect, and scrubbing every dial header value out of failure text. |
 | `BBIconCore/Connect/ConnectCredential.swift` | `Pairing` (validated, credential redacted from every rendering) and the `PairingStore` protocol. |
 | `BBIconCore/Connect/ConnectPairing.swift` | Parse the pasted code or JSON, redeem it at getbb.app, validate the answer, name each refusal. |
@@ -52,7 +53,7 @@ agent can see gets tested at all.
 | `BBIconCore/Connect/ConnectSession.swift` | The relay's desktop session, minted before every remote `/ws` dial: the request, the strict check of the cookie, each failure named. |
 | `BBIconCore/Connect/PairingController.swift` | The pairing's life: the launch-time load, pair, Forget — their order, the `.pairing` row, the races between them (a stale load, a Forget during a save), the getbb.app/dashboard pointer for any pairing that is dropped, and whether one is under way. Keychain calls go through an injected executor, off the main thread. |
 | `BBIconCore/Store/ThreadStore.swift` | The latest snapshot, connection state, the remote server's name and the paired handle, and the error rows (`ErrorSource`; `.pairing` is a Keychain failure, owned by `PairingController`). |
-| `BBIconCore/Store/ServerConnection.swift` | Which server — this Mac's bb, else the pairing — its realtime session and API, the order of a server change, the relay probe for a failing remote, which open-thread answer may land, and scrubbing a remote credential out of every `.fetch` and `.open` row. |
+| `BBIconCore/Store/ServerConnection.swift` | Which server — this Mac's bb, else the pairing — its realtime session and API, the order of a server change, the relay probe for a failing remote, which open-thread answer may land, the local access token on a loopback bb's requests and nowhere else, asking for bb's files to be read again when a local bb fails, and scrubbing a remote credential or the local token out of every `.fetch` and `.open` row. |
 | `BBIconCore/Tray/Bucket.swift` | The bucket rule, the unread test, the running test, and bb's list order. Pure. |
 | `BBIconCore/Tray/TrayViewModel.swift` | Store state to icon, count, sections. |
 | `BBIconCore/Tray/MenuModel.swift` | The menu as data. Every row, label, and rule. |
@@ -69,12 +70,13 @@ into `BBIconCore` instead.
 
 ## Critical rules
 
-- **`/api/v1` and `/ws` are unsupported surfaces, pinned to bb 0.51.0.** They are bb
+- **`/api/v1` and `/ws` are unsupported surfaces, pinned to bb 0.52.0.** They are bb
   internals, not the Plugin SDK, and bb may change them in any release. Decoding is lenient
   (unknown fields ignored, unknown status reads as idle, one bad row is dropped and named),
   and every other break must name itself in the menu: HTTP 401/403 says bb now requires
-  authentication, a decode failure names the path and field, a socket that fails before
-  it opens says `bb live updates: …` (a refused upgrade names its HTTP status), and an open
+  authentication (from this Mac's bb, which gets bb Icon's local access token, that means
+  the token was missing or refused), a decode failure names the path and field, a socket
+  that fails before it opens says `bb live updates: …` (a refused upgrade names its HTTP status), and an open
   socket that stays silent for 45 s, through a `{"type":"ping"}` every 30 s that bb answers
   `{"type":"pong"}`, is dropped and reconnected rather than trusted. For a remote
   bb, a failing fetch or socket is followed by a probe of the relay's `/api/connect/servers`
@@ -85,23 +87,24 @@ into `BBIconCore` instead.
   named, never guessed around. When bb Icon goes quiet after a bb update, that is a bug here, not an
   acceptable failure mode.
 - **The unread rule, the list order, and the running test are copied from bb, not invented.** Unread
-  is `(lastReadAt ?? 0) < latestAttentionAt`, the negation of bb 0.51.0's own read test
+  is `(lastReadAt ?? 0) < latestAttentionAt`, the negation of bb 0.52.0's own read test
   (`(e.lastReadAt??0)>=e.latestAttentionAt`). Rows within a section sort as bb's
   `compareStandardThreads` does: `active` threads first, by `createdAt` descending; every
   other thread by its sort time descending, then `createdAt` descending; `id` ascending
   last. A root's sort time is `latestAttentionAt`; a child's (`parentThreadId` set) is
-  `max(latestAttentionAt, statusChangedAt)`, bb 0.51.0's `latestSortActivityAt`. bb never
+  `max(latestAttentionAt, statusChangedAt)`, bb 0.52.0's `latestSortActivityAt`. bb never
   compares a child with a root, but bb Icon's sections mix them, so each row keeps its own
   level's key. Working mixes `active` with other statuses, so the first step matters.
   A Working thread whose `runtime.displayStatus` is `waiting-for-host` (its machine is
-  offline) is not running, as bb 0.51.0's `RUNNING_RUNTIME_STATUSES` says: it
+  offline) is not running, as bb 0.52.0's `RUNNING_RUNTIME_STATUSES` says: it
   keeps its Working row, marked `machine offline`, but draws the Working glyph only through
   background activity. All three live in `Tray/Bucket.swift`. If bb changes any of them,
   copy the new one from its bundle or sources and cite it; do not improve on it.
 - **The runtime file, then the pairing — nothing else.** `~/.bb/bb-app-runtime.json`,
   written by bb.app (`dev.bb.desktop`) while it runs, names this Mac's bb, and it always
-  wins. Only while no local bb is running does bb Icon watch the one remote bb it is paired
-  with, whose address is the stored pairing's `https://<handle>.getbb.app`. There is no
+  wins. `~/.bb/local-access-token` is read with it, after a runtime file that exists, and
+  only says how to get in, never which server. Only while no local bb is running does bb
+  Icon watch the one remote bb it is paired with, whose address is the stored pairing's `https://<handle>.getbb.app`. There is no
   configuration, no environment variable, and no port scan, and bb.app's own
   `server-target.json` is not read. A file whose `pid` is dead reads as not running — bb
   crashed without cleaning up — and is never dialled.
@@ -121,12 +124,34 @@ into `BBIconCore` instead.
   with one DNS label, checked at construction and again when the Keychain item is decoded;
   a pasted payload whose `apex` is not `https://getbb.app` is refused before the code is
   sent anywhere. Tests use obviously fake values like `cred-test`.
+- **bb's local access token is a password too, and goes only to a loopback bb.** Since bb
+  0.52.0, bb can require sign-in on `/api` and `/ws` (the `serverRoutes` experiment plus
+  Settings → Devices → Require sign-in, both off by default), and then trusts no request
+  for its loopback address. bb Icon does what bb's own CLI does
+  (`resolveServerAuthorization` in `apps/cli/src/server-auth.ts`): it reads
+  `~/.bb/local-access-token` (bb creates it, mode 0600, at a start that finds none, and
+  keeps it across restarts) and sends `Authorization: Bearer bbl_<contents, trimmed>` on
+  every request and `/ws` upgrade, only when the runtime file's `serverUrl` host is
+  `localhost`, 127.0.0.0/8, `::1`, or IPv4-mapped 127.0.0.0/8 (bb's `isLoopbackHostname`
+  over a Node `BlockList`, copied, not improved), and never to a remote bb or the relay.
+  The runtime file's IPv4 host is first rewritten as WHATWG's `new URL` reads it, as the
+  CLI's is, and only that canonical spelling is trusted, so the host tested is the host
+  dialled. Every loopback request and upgrade goes through no proxy (`LoopbackDial`):
+  the token travels in plain HTTP, and macOS exempts only 127.0.0.1 and `::1` from a
+  proxy by itself. The token file is read only if it is a regular file of at most 4 KiB. No file (any bb before 0.52.0) sends nothing; a
+  file that cannot be used is named in the `.runtime` row and sends nothing. With sign-in
+  not required, bb ignores a stale or foreign token, so sending it is always safe. It is
+  re-read with the runtime file — on a watch event for either file, the poll, and every
+  failure of a local session (a 401 among them), debounced by `RuntimeSession` — and a new
+  token is a new target. It lives only in memory: `LocalAccessToken`'s renderings redact
+  it, `TransportRequest` and `BBAPI` print header names only, and `.fetch`/`.open` rows
+  are scrubbed of its secret. Tests use fakes like `secret-test`.
 - **Buckets, labels, and order are Paseo Icon's.** bb has no status buckets, so the five
   sections, their labels, their order (which is also icon priority), and their glyphs are
   exactly the spec's "Say what Paseo Icon says" table. The bucket mapping is the one place
   this app derives state; keep it a single pure function with its table test.
 - **`delivered` counts every `/ws` client, bb Icon's own included.** The open endpoint
-  answers `{"delivered": N}`, and bb 0.51.0 counts every connected `/ws` socket — the tray's
+  answers `{"delivered": N}`, and bb 0.52.0 counts every connected `/ws` socket — the tray's
   realtime socket among them. So `delivered` overstates the windows that navigated;
   `delivered == 0` still means no window saw the click, but only when nothing at all is
   connected. Do not read a positive count as proof a bb window opened the thread.
@@ -161,6 +186,7 @@ npm run typecheck
 npm run icons                               # tray glyphs and the app icon
 BB_ICON_LIVE=1 swift test --package-path BBIconPackage --filter LiveBBTests
 BB_ICON_LIVE=1 BB_ICON_LIVE_RUNTIME_FILE=<dir>/bb-app-runtime.json swift test …  # another bb's
+BB_ICON_LIVE_SIGN_IN_REQUIRED=1 BB_ICON_LIVE=1 BB_ICON_LIVE_RUNTIME_FILE=… swift test …  # one requiring sign-in
 BB_ICON_LIVE_REMOTE=1 swift test --package-path BBIconPackage --filter LiveRemoteTests
 npm run dist                                # unsigned release/native/BBIcon.app
 ```
@@ -175,13 +201,21 @@ On this development machine `~/.npm` is root-owned, so `npm install` needs
   tool's own pass/fail verdict has misreported before; the result bundle is the evidence.
   For the same reason `npm test` only gets through its vitest half there, and
   `npm run dist` cannot run at all. The live tests' variables reach the test process
-  through `xcodebuild`'s `TEST_RUNNER_` prefix (`TEST_RUNNER_BB_ICON_LIVE=1`).
+  through `xcodebuild`'s `TEST_RUNNER_` prefix (`TEST_RUNNER_BB_ICON_LIVE=1`); the tool
+  passes no environment, so run those with `xcodebuild … test
+  -only-testing:BBIconCoreTests/LiveBBTests -resultBundlePath <bundle>` from the shell,
+  which works there, and check the bundle the same way.
 - **Re-pinning to a newer bb than this Mac runs:** start a throwaway one from npm
   (`bb-app@X.Y.Z`, its native add-ons allowed through `allowScripts`) under `env -i` with
   `HOME` and `--data-dir` in a `mktemp -d` directory and its own `--server-port` and
   `--host-daemon-port`, then point `BB_ICON_LIVE_RUNTIME_FILE` at the runtime file in that
   data directory. `NSHomeDirectory()` ignores `HOME`, so the override is the only way the
-  test sees it. Never touch `~/.bb` or the running bb.
+  test sees it; the token is read from the same directory. To check sign-in, turn it on in
+  that bb only, with its own CLI pointed at it: `env -i HOME=<tmp>/home
+  BB_SERVER_URL=http://127.0.0.1:<port> BB_DATA_DIR=<tmp>/data node
+  node_modules/bb-app/dist/bb.js settings experiment serverRoutes true`, then `… access
+  require-sign-in on`, and add `BB_ICON_LIVE_SIGN_IN_REQUIRED=1`. Never touch `~/.bb` or
+  the running bb, and never turn sign-in on there.
 - **The tray glyphs are generated, not committed.** `npm run icons` writes them into
   `BBIconPackage/Sources/BBIcon/Resources/TrayIcons/`, which is git-ignored except for a
   `.gitkeep`. The keep file is load-bearing: `Package.swift` declares that directory as a

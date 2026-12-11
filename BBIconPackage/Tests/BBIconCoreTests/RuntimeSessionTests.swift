@@ -89,6 +89,8 @@ struct RuntimeSessionTests {
     final class Harness {
         let clock = TestClock()
         let file = FakeFile()
+        /// bb's local access token file, read beside the runtime file.
+        let token = FakeFile()
         let watcher = FakeWatch()
         var alive = true
         var appRunning = true
@@ -103,8 +105,10 @@ struct RuntimeSessionTests {
 
         init() {
             let file = self.file
+            let token = self.token
             session = RuntimeSession(
                 readFile: { try file.read() },
+                readAccessToken: { try token.read() },
                 isProcessAlive: { [weak self] pid in
                     self?.pidsChecked.append(pid)
                     return self?.alive ?? false
@@ -469,5 +473,78 @@ struct RuntimeSessionTests {
 
         #expect(h.deliveries == [.running(try Self.info()), .running(try Self.info())])
         #expect(h.watcher.starts == 2)
+    }
+
+    // MARK: - The local access token
+
+    static func token(_ secret: String) throws -> LocalAccess {
+        .token(try #require(try LocalAccessToken.parse(Data(secret.utf8))))
+    }
+
+    @Test("a running bb carries the token read beside its runtime file, trimmed")
+    func runningCarriesToken() async throws {
+        let h = Harness()
+        h.file.contents = Self.runtimeJSON()
+        h.token.contents = Data("secret-test\n".utf8)
+        try await h.startAndSettle()
+        #expect(h.deliveries == [.running(try Self.info().with(try Self.token("secret-test")))])
+        #expect(h.token.reads == 1)
+    }
+
+    @Test("no token file, or an empty one, is no token")
+    func absentToken() async throws {
+        let h = Harness()
+        h.file.contents = Self.runtimeJSON()
+        h.token.contents = Data(" \n".utf8)
+        try await h.startAndSettle()
+        h.token.contents = nil
+        try h.refresh()
+        await h.clock.advance(by: .milliseconds(300))
+        await eventually { h.afterReads == 2 }
+        #expect(h.token.reads == 2)
+        #expect(h.deliveries == [.running(try Self.info())])
+    }
+
+    @Test("a token that changes is news, as a new port is")
+    func tokenChangeIsReported() async throws {
+        let h = Harness()
+        h.file.contents = Self.runtimeJSON()
+        h.token.contents = Data("first-test".utf8)
+        try await h.startAndSettle()
+
+        h.token.contents = Data("second-test".utf8)
+        try h.refresh()
+        await h.clock.advance(by: .milliseconds(300))
+        await eventually { h.deliveries.count == 2 }
+        #expect(h.deliveries == [
+            .running(try Self.info().with(try Self.token("first-test"))),
+            .running(try Self.info().with(try Self.token("second-test"))),
+        ])
+    }
+
+    @Test("no runtime file, or a dead bb's, is not running, whatever the token")
+    func tokenWithoutBB() async throws {
+        let h = Harness()
+        h.token.contents = Data("secret-test".utf8)
+        try await h.startAndSettle()
+        #expect(h.token.reads == 0, "nothing to send it to, so it is not read")
+        #expect(h.deliveries == [.notRunning(error: nil)])
+
+        h.file.contents = Self.runtimeJSON()
+        h.alive = false
+        try h.refresh()
+        await h.clock.advance(by: .milliseconds(300))
+        await eventually { h.afterReads == 2 }
+        #expect(h.deliveries == [.notRunning(error: nil)])
+    }
+
+    @Test("a token file that cannot be read leaves bb running, with the failure named")
+    func unreadableToken() async throws {
+        let h = Harness()
+        h.file.contents = Self.runtimeJSON()
+        h.token.failure = CocoaError(.fileReadNoPermission)
+        try await h.startAndSettle()
+        let problem = LocalAccessTokenError.unreadable(errorText(CocoaError(.fileReadNoPermission))).message
+        #expect(h.deliveries == [.running(try Self.info().with(.unusable(problem)))])
     }
 }

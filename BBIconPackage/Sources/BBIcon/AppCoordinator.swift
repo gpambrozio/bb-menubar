@@ -77,14 +77,24 @@ final class AppCoordinator {
             open: { dir, onChange, onError in
                 try FSEventsWatch.open(
                     directory: dir,
-                    include: { RuntimeFile.isRuntimeFileEvent($0) },
+                    include: { RuntimeFile.isWatchedFileEvent($0) },
                     onChange: onChange,
                     onError: onError
                 )
             }
         )
         runtimeSession = RuntimeSession(
-            readFile: { try AppCoordinator.readRuntimeFile() },
+            readFile: {
+                try RuntimeFile.contentsIfPresent(
+                    atPath: AppCoordinator.dataFilePath(RuntimeFile.fileName), limit: RuntimeFile.sizeLimit
+                )
+            },
+            // Sent only to a loopback bb, by `ServerConnection`.
+            readAccessToken: {
+                try RuntimeFile.contentsIfPresent(
+                    atPath: AppCoordinator.dataFilePath(LocalAccessToken.fileName), limit: LocalAccessToken.sizeLimit
+                )
+            },
             // EPERM means the process exists but belongs to someone else:
             // alive, as far as "is bb's pid dead" is concerned.
             isProcessAlive: { pid in kill(pid, 0) == 0 || errno == EPERM },
@@ -96,6 +106,9 @@ final class AppCoordinator {
             afterRead: { [watcher] in watcher.ensureAttached() },
             onChange: { [weak self] resolution in self?.connection.apply(resolution) }
         )
+        // A local bb that fails — refuses a stale token, or restarted — has
+        // its files read again, debounced, rather than waiting for the poll.
+        connection.onLocalFailure = { [weak self] in self?.runtimeSession?.refresh() }
     }
 
     func start() {
@@ -425,19 +438,10 @@ final class AppCoordinator {
         return dir
     }
 
-    /// The runtime file's bytes, or nil when it does not exist (bb is not
-    /// running, or never ran). Any other failure — permissions, a directory
-    /// where the file should be — throws, and is named in the error row.
-    nonisolated static func readRuntimeFile() throws -> Data? {
-        let path = RuntimeFile.directory(home: NSHomeDirectory()) + "/" + RuntimeFile.fileName
-        do {
-            return try Data(contentsOf: URL(fileURLWithPath: path))
-        } catch {
-            let nsError = error as NSError
-            let missing = (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError)
-                || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT))
-            if missing { return nil }
-            throw error
-        }
+    /// `~/.bb/<name>`: the runtime file, or bb's local access token. A file
+    /// that does not exist reads as nil (bb is not running, never ran, or is
+    /// older than the token); any other failure is named in the error row.
+    nonisolated static func dataFilePath(_ name: String) -> String {
+        RuntimeFile.directory(home: NSHomeDirectory()) + "/" + name
     }
 }

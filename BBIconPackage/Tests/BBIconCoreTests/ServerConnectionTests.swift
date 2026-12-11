@@ -25,6 +25,7 @@ struct ServerConnectionTests {
         private var gates: [String: AsyncGate] = [:]
         private var delivered: [String: Int] = [:]
         private var refused: Set<String> = []
+        private var requiredAuthorization: [String: String] = [:]
         private var health: [String: (status: Int, body: String)] = [:]
         private var sessions: [String: (status: Int, body: String)] = [:]
         private var sessionsMinted = 0
@@ -69,6 +70,13 @@ struct ServerConnectionTests {
             lock.withLock { _ = refused.remove(server) }
         }
 
+        /// Answers 401 to every `/api/v1` request to `port` whose
+        /// `Authorization` is not `value`, as a bb that requires sign-in
+        /// does.
+        func requireAuthorization(_ value: String, port: Int) {
+            lock.withLock { requiredAuthorization[String(port)] = value }
+        }
+
         func setHealth(_ server: String, status: Int, body: String) {
             lock.withLock { health[server] = (status, body) }
         }
@@ -89,6 +97,7 @@ struct ServerConnectionTests {
             let server = Self.server(url)
             let path = url.path(percentEncoded: true)
             let key = "\(server) \(path)"
+            let authorization = request.value(forHTTPHeaderField: "Authorization")
             let held = lock.withLock { () -> (key: String, gate: AsyncGate)? in
                 askedKeys.append(key)
                 askedHeaders.append((key, request.allHTTPHeaderFields ?? [:]))
@@ -107,6 +116,7 @@ struct ServerConnectionTests {
                     return sessions[server] ?? (200, Self.sessionBody("session-test-\(sessionsMinted)"))
                 }
                 if refused.contains(server) { return (401, "") }
+                if let required = requiredAuthorization[server], authorization != required { return (401, "") }
                 switch path {
                 case "/api/v1/projects":
                     return (200, #"[{"id":"proj_a","name":"web-app"}]"#)
@@ -144,9 +154,9 @@ struct ServerConnectionTests {
             connection = ServerConnection(store: store, http: http, makeTransport: factory.make, clock: clock)
         }
 
-        func running(_ port: Int) throws -> RuntimeResolution {
-            let url = try #require(URL(string: "http://127.0.0.1:\(port)"))
-            return .running(RuntimeInfo(pid: 1, serverURL: url, version: "0.44.0"))
+        func running(_ port: Int, host: String = "127.0.0.1", access: LocalAccess = .absent) throws -> RuntimeResolution {
+            let url = try #require(URL(string: "http://\(host):\(port)"))
+            return .running(RuntimeInfo(pid: 1, serverURL: url, version: "0.44.0", localAccess: access))
         }
 
         func transport(_ index: Int) throws -> FakeTransport {

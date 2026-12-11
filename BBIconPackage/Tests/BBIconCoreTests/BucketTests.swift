@@ -183,7 +183,7 @@ struct BucketTests {
     }
 
     /// (parent, statusChangedAt, latestAttentionAt, expected sort time), as
-    /// bb 0.51.0's `latestSortActivityAt` gives a child and a root.
+    /// bb 0.52.0's `latestSortActivityAt` gives a child and a root.
     private static let sortTimeCases: [(String?, Double?, Double, Double)] = [
         // A root sorts by attention alone, whatever its status change.
         (nil, nil, 5, 5),

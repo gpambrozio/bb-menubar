@@ -48,8 +48,14 @@ that goes wrong is named in its own row rather than hidden.
 - An Apple Silicon Mac. Builds are `arm64` only.
 
 bb Icon talks to parts of bb that are not a published API. It is built against
-bb 0.51.0; a later bb may change them, and when it does bb Icon names the
+bb 0.52.0; a later bb may change them, and when it does bb Icon names the
 failure in its menu rather than going quiet.
+
+If you turn on **Require sign-in** in bb (Settings → Devices, with the
+"Multiple server routes and device sign-in" experiment), bb Icon still gets in
+with nothing to set up: like bb's own command-line tool, it presents the local
+access token bb keeps in `~/.bb/local-access-token`, and only to the bb on this
+Mac. It never sends that token anywhere else, including to a bb on another Mac.
 
 ## Watching bb on another Mac
 

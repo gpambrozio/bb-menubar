@@ -36,7 +36,7 @@ import Foundation
 /// one `CLOSED` in the kernel while `URLSession` kept the receive pending,
 /// and the tray stayed `connected` on its last snapshot for good. So while
 /// open, the session sends bb's own `{"type":"ping"}` every `pingInterval`
-/// (30 s), which bb 0.51.0 answers with `{"type":"pong"}`. It is an
+/// (30 s), which bb 0.52.0 answers with `{"type":"pong"}`. It is an
 /// application message, so the answer comes from bb itself, through the relay
 /// and its tunnel, not from whichever proxy holds the TCP connection. Any
 /// frame at all, a pong or an invalidation, proves the socket alive; when none
@@ -104,9 +104,9 @@ public final class RealtimeSession {
         #"{"type":"subscribe","target":{"kind":"project-list"}}"#,
     ]
 
-    /// bb 0.51.0's `/ws` answers this with `{"type":"pong"}`: `case "ping"`
+    /// bb 0.52.0's `/ws` answers this with `{"type":"pong"}`: `case "ping"`
     /// in its realtime message handler and `pingMessageSchema` in its
-    /// protocol, both in bb-app 0.51.0's `server/dist/start-server.js`.
+    /// protocol, both in bb-app 0.52.0's `server/dist/start-server.js`.
     static let pingMessage = #"{"type":"ping"}"#
 
     /// Extra headers for one dial, asked for before each. Must finish in
@@ -171,9 +171,10 @@ public final class RealtimeSession {
     private var dialRequest: TransportRequest
 
     /// `headers` ride on every `/ws` upgrade, as `BBAPI`'s ride on every
-    /// request: none for this Mac's own bb, the relay's credential for a
-    /// remote one. No `Origin` is added here. `prepareDial`'s headers ride
-    /// on the one dial they were prepared for, over `headers`.
+    /// request: this Mac's own bb's local access token, when it has one, the
+    /// relay's credential for a remote one. No `Origin` is added here.
+    /// `prepareDial`'s headers ride on the one dial they were prepared for,
+    /// over `headers`.
     public init(
         serverURL: URL,
         headers: [String: String] = [:],
