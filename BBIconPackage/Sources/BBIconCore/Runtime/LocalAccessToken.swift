@@ -89,6 +89,13 @@ public struct LocalAccessToken: Equatable, Sendable {
             // resolver read octal, 87.0.0.1.
             return v4 == host && v4.hasPrefix("127.")
         }
+        // An IPv6 literal ending in dotted IPv4 (`::ffff:127.0.0.1`) with a
+        // leading zero in any part: Darwin's `inet_pton` takes it, but
+        // `new URL` refuses the whole URL, so bb's CLI sends nothing.
+        if let dotted = host.split(separator: ":").last, dotted.contains("."),
+           dotted.split(separator: ".").contains(where: { $0.count > 1 && $0.hasPrefix("0") }) {
+            return false
+        }
         var v6 = in6_addr()
         if inet_pton(AF_INET6, host, &v6) == 1 {
             let bytes = withUnsafeBytes(of: &v6) { Array($0) }

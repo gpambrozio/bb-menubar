@@ -143,14 +143,22 @@ struct LoopbackProxyBypassTests {
         let off: [String: Int] = [
             "HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0, "ProxyAutoConfigEnable": 0, "ProxyAutoDiscoveryEnable": 0,
         ]
-        for loopback in ["ws://127.1.2.3:1/ws", "ws://localhost:1/ws", "ws://[::1]:1/ws", "ws://[::ffff:127.0.0.1]:1/ws"] {
-            let transport = URLSessionWebSocketTransport(request: TransportRequest(url: try #require(URL(string: loopback))))
-            let dictionary = transport.dialConfiguration().connectionProxyDictionary as? [String: Int]
-            #expect(dictionary == off, "\(loopback)")
+        // The session `connect()` creates, not the helper: a dial that
+        // stopped using `dialConfiguration()` fails here. Port 1 on hosts
+        // that answer nothing (or nothing here); each is closed at once.
+        func dialledConfiguration(_ url: String) throws -> URLSessionConfiguration? {
+            let transport = URLSessionWebSocketTransport(request: TransportRequest(url: try #require(URL(string: url))))
+            transport.connect()
+            defer { transport.close(code: 1000, reason: "test") }
+            return transport.session?.configuration
         }
-        for elsewhere in ["wss://mini.getbb.app/ws", "ws://192.168.1.5:1/ws"] {
-            let transport = URLSessionWebSocketTransport(request: TransportRequest(url: try #require(URL(string: elsewhere))))
-            #expect(transport.dialConfiguration().connectionProxyDictionary == nil, "\(elsewhere)")
+        for loopback in ["ws://127.1.2.3:1/ws", "ws://localhost:1/ws", "ws://[::1]:1/ws", "ws://[::ffff:127.0.0.1]:1/ws"] {
+            let configuration = try #require(try dialledConfiguration(loopback), "\(loopback)")
+            #expect(configuration.connectionProxyDictionary as? [String: Int] == off, "\(loopback)")
+        }
+        for elsewhere in ["wss://bb.invalid/ws", "ws://192.168.1.5:1/ws"] {
+            let configuration = try #require(try dialledConfiguration(elsewhere), "\(elsewhere)")
+            #expect(configuration.connectionProxyDictionary == nil, "\(elsewhere)")
         }
     }
 }
