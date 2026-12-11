@@ -143,11 +143,26 @@ in `packages/config/src/local-access-token.ts`):
 - **The token.** `<data dir>/local-access-token`, mode 0600, which bb's server reads at
   every start and creates with a fresh 32-byte secret when it is missing
   (`readOrCreateSecretFile`); it outlives restarts. The token is `bbl_` plus the file's
-  contents, trimmed; an empty file is no token.
+  contents, trimmed; an empty file is no token. Only a regular file of at most 4 KiB is
+  read (bb's is 44 bytes), and the runtime file only up to 1 MiB, so a FIFO cannot hang
+  the read and a huge file is never loaded; either is named without quoting it. A
+  symlink is followed, as bb's own reader follows it.
 - **Where it goes.** `Authorization: Bearer bbl_…` on every `/api/v1` request and every
   `/ws` upgrade to this Mac's bb, only when the runtime file's `serverUrl` host is
-  loopback as bb's `isLoopbackHostname` defines it: `localhost`, 127.0.0.0/8, or `::1`.
-  Never to any other host, never to a remote bb, never through the bb Connect relay.
+  loopback as bb's `isLoopbackHostname` defines it: `localhost`, 127.0.0.0/8, `::1`, or
+  an IPv4-mapped address in 127.0.0.0/8 (`::ffff:127.0.0.1`), which bb's Node
+  `BlockList` matches against its IPv4 subnet. Never to any other host, never to a remote
+  bb, never through the bb Connect relay.
+- **As the CLI reads the URL.** bb's CLI tests the host `new URL` has normalized, and
+  WHATWG's IPv4 parser rewrites `127.1`, `0x7f.0.0.1`, `2130706433`, `0177.0.0.1`
+  (octal) or a trailing dot as four decimal parts. bb Icon rewrites the runtime file's
+  IPv4 host the same way before testing or dialling it, and trusts an IPv4 host only in
+  that canonical spelling, so what is tested is what is dialled: `0127.0.0.1` is octal,
+  87.0.0.1, and gets nothing.
+- **Never through a proxy.** Every request and upgrade to a loopback URL turns the
+  system's proxy settings off, PAC included, since the token goes in plain HTTP: macOS
+  exempts 127.0.0.1 and `::1` from a proxy by itself, but not the rest of 127.0.0.0/8.
+  Every other URL — the relay, getbb.app — keeps the system's proxy settings.
 - **No token.** No file — every bb before 0.52.0 — sends nothing, which is how bb Icon has
   always talked to bb. A file that exists but cannot be read, or is not one line of
   visible ASCII, sends nothing and is named in the runtime error row.

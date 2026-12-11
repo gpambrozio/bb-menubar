@@ -14,6 +14,7 @@ public final class URLSessionWebSocketTransport: WebSocketTransport {
     public var onError: ((String) -> Void)?
 
     private let request: TransportRequest
+    private let baseConfiguration: () -> URLSessionConfiguration
     /// Internal to read, so a test can check the session refuses redirects.
     private(set) var session: URLSession?
     private var task: URLSessionWebSocketTask?
@@ -28,8 +29,15 @@ public final class URLSessionWebSocketTransport: WebSocketTransport {
     /// successor. Incremented on every `connect()`.
     private var generation = 0
 
-    public init(request: TransportRequest) {
+    public convenience init(request: TransportRequest) {
+        self.init(request: request, baseConfiguration: Self.sessionConfiguration)
+    }
+
+    /// Tests pass a configuration with proxy settings in it, to see what a
+    /// loopback dial does with them.
+    init(request: TransportRequest, baseConfiguration: @escaping () -> URLSessionConfiguration) {
         self.request = request
+        self.baseConfiguration = baseConfiguration
     }
 
     public func connect() {
@@ -60,7 +68,7 @@ public final class URLSessionWebSocketTransport: WebSocketTransport {
                 Task { @MainActor in self?.finish(code: code, reason: reason, generation: generation) }
             }
         )
-        let session = URLSession(configuration: Self.sessionConfiguration(), delegate: delegate, delegateQueue: nil)
+        let session = URLSession(configuration: dialConfiguration(), delegate: delegate, delegateQueue: nil)
         let task = session.webSocketTask(with: urlRequest)
         self.session = session
         self.task = task
@@ -94,6 +102,17 @@ public final class URLSessionWebSocketTransport: WebSocketTransport {
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
+        return configuration
+    }
+
+    /// The configuration for one dial: a loopback bb's upgrade carries its
+    /// local access token, so it goes through no proxy (see `LoopbackDial`);
+    /// any other keeps the system's proxy settings.
+    func dialConfiguration() -> URLSessionConfiguration {
+        let configuration = baseConfiguration()
+        if LoopbackDial.isRequired(for: request.url) {
+            LoopbackDial.turnOffProxies(configuration)
+        }
         return configuration
     }
 

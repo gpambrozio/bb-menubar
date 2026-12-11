@@ -38,7 +38,7 @@ struct LiveBBTests {
     /// The runtime file and the token, read as `RuntimeSession` reads them.
     static func local() throws -> ServerTarget {
         let info = try RuntimeFile.parse(Data(contentsOf: runtimeFile))
-        let access = LocalAccess.load { try RuntimeFile.contentsIfPresent(atPath: tokenFile.path) }
+        let access = LocalAccess.load { try RuntimeFile.contentsIfPresent(atPath: tokenFile.path, limit: LocalAccessToken.sizeLimit) }
         try #require(access.problem == nil, "\(access.problem ?? "")")
         return .local(info.serverURL, token: access.token)
     }
@@ -57,8 +57,8 @@ struct LiveBBTests {
         let runtimePath = runtimeFile.path
         let tokenPath = tokenFile.path
         let session = RuntimeSession(
-            readFile: { try RuntimeFile.contentsIfPresent(atPath: runtimePath) },
-            readAccessToken: { readToken ? try RuntimeFile.contentsIfPresent(atPath: tokenPath) : nil },
+            readFile: { try RuntimeFile.contentsIfPresent(atPath: runtimePath, limit: RuntimeFile.sizeLimit) },
+            readAccessToken: { readToken ? try RuntimeFile.contentsIfPresent(atPath: tokenPath, limit: LocalAccessToken.sizeLimit) : nil },
             isProcessAlive: { pid in kill(pid, 0) == 0 || errno == EPERM },
             // A throwaway bb is not bb.app; the pid is the check that matters.
             isAppRunning: { true },

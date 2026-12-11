@@ -26,6 +26,9 @@ import Foundation
 /// does not carry it along.
 public struct LocalAccessToken: Equatable, Sendable {
     public static let fileName = "local-access-token"
+    /// The most `RuntimeFile.contentsIfPresent` reads of the token file.
+    /// bb's holds 43 characters and a newline.
+    public static let sizeLimit = 4096
     /// bb 0.52.0's `LOCAL_ACCESS_TOKEN_PREFIX`.
     static let prefix = "bbl_"
     static let headerName = "Authorization"
@@ -63,22 +66,36 @@ public struct LocalAccessToken: Equatable, Sendable {
 
     /// bb 0.52.0's `isLoopbackHostname` (`packages/config/src/loopback.ts`):
     /// `localhost`, any address in 127.0.0.0/8, or `::1`, case and IPv6
-    /// brackets aside. Nothing else — not a name that resolves to loopback, not
-    /// an IPv4-mapped address — since bb's CLI sends the token to nothing else.
+    /// brackets aside. bb checks an address against a Node `BlockList`, which
+    /// matches an IPv4-mapped IPv6 address (`::ffff:127.0.0.1`) against its
+    /// IPv4 subnet, so a mapped address in 127.0.0.0/8 is loopback too; no
+    /// other IPv6 form is (`::127.0.0.1`, `::ffff:0:7f00:1`, `64:ff9b::7f00:1`
+    /// are not). Nothing else — not a name that resolves to loopback, not
+    /// `localhost.` — since bb's CLI sends the token to nothing else.
+    ///
+    /// IPv4 must be written as four decimal parts without leading zeros,
+    /// which is how `RuntimeFile` leaves every IPv4 host it can parse (see
+    /// `RuntimeFile.canonicalIPv4`): bb's CLI tests the host `new URL` has
+    /// normalized, and anything still spelled otherwise is not trusted here.
     public static func isLoopback(_ url: URL) -> Bool {
         guard var host = url.host(percentEncoded: false)?.lowercased() else { return false }
         if host.hasPrefix("["), host.hasSuffix("]") {
             host = String(host.dropFirst().dropLast())
         }
         if host == "localhost" { return true }
-        var v4 = in_addr()
-        if inet_pton(AF_INET, host, &v4) == 1 {
-            // `s_addr` is in network order: its first byte is the first octet.
-            return withUnsafeBytes(of: &v4) { $0.first == 127 }
+        if let v4 = RuntimeFile.canonicalIPv4(host) {
+            // Only the canonical spelling is trusted. macOS's `inet_pton`
+            // reads `0127.0.0.1` as 127.0.0.1, where WHATWG and the
+            // resolver read octal, 87.0.0.1.
+            return v4 == host && v4.hasPrefix("127.")
         }
         var v6 = in6_addr()
         if inet_pton(AF_INET6, host, &v6) == 1 {
-            return withUnsafeBytes(of: &v6) { Array($0) } == Array(repeating: 0, count: 15) + [1]
+            let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+            if bytes == Array(repeating: 0, count: 15) + [1] { return true }
+            // `::ffff:a.b.c.d`: ten zero bytes, two 0xff, then the IPv4 address.
+            let mapped: [UInt8] = Array(repeating: 0, count: 10) + [0xff, 0xff]
+            return bytes.count == 16 && Array(bytes.prefix(12)) == mapped && bytes.dropFirst(12).first == 127
         }
         return false
     }

@@ -36,15 +36,15 @@ agent can see gets tested at all.
 | `BBIconCore/ErrorText.swift` | `MessageError` and `errorText`, the one narrowing every failure path shares. |
 | `BBIconCore/ClockTimer.swift` | The clock-driven timer both sessions use for debounce, backoff, and polling. |
 | `BBIconCore/ResourceBundleLocator.swift` | Finding the app target's resource bundle (the tray icons) without `Bundle.module`, in a fixed order, nil when absent. |
-| `BBIconCore/Runtime/RuntimeFile.swift` | Parse `~/.bb/bb-app-runtime.json`, and `contentsIfPresent`, the one read (nil when missing) both of bb's files go through. |
+| `BBIconCore/Runtime/RuntimeFile.swift` | Parse `~/.bb/bb-app-runtime.json`, rewriting an IPv4 host as WHATWG's `new URL` does, and `contentsIfPresent`, the one read (nil when missing; a regular file up to a size limit, else named) both of bb's files go through. |
 | `BBIconCore/Runtime/LocalAccessToken.swift` | bb's local access token (`~/.bb/local-access-token`): parsing it as bb does, the loopback test it is sent under, and redacting it from every rendering. |
 | `BBIconCore/Runtime/RuntimeSession.swift` | Watch, debounce, poll, liveness, the "not running" state, and reading the local access token beside a runtime file. |
 | `BBIconCore/Runtime/DirectoryWatcher.swift` | Keeping the directory watch attached. |
 | `BBIconCore/Runtime/FSEventsWatch.swift` | The production watch: FSEvents with file-level events. Ported. |
 | `BBIconCore/Server/APIModels.swift` | Lenient thread and project rows. |
-| `BBIconCore/Server/HTTPClient.swift` | One HTTP round trip, injected. The production client and `RedirectRefusal`, which never follows a redirect. |
+| `BBIconCore/Server/HTTPClient.swift` | One HTTP round trip, injected. The production client, `RedirectRefusal`, which never follows a redirect, and `LoopbackDial`, which turns every proxy off for a loopback URL. |
 | `BBIconCore/Server/BBAPI.swift` | The paged snapshot fetch, the open-thread POST, and `BBAPIError`. |
-| `BBIconCore/Server/WebSocketTransport.swift`, `URLSessionWebSocketTransport.swift` | One WebSocket connection, injected. Ported. Its delegate refuses redirects on the upgrade, it keeps no cookies (so a `Cookie` header goes out as set), and a refused upgrade is named by its HTTP status. |
+| `BBIconCore/Server/WebSocketTransport.swift`, `URLSessionWebSocketTransport.swift` | One WebSocket connection, injected. Ported. Its delegate refuses redirects on the upgrade, it keeps no cookies (so a `Cookie` header goes out as set), a refused upgrade is named by its HTTP status, and a loopback upgrade goes through no proxy. |
 | `BBIconCore/Server/RealtimeSession.swift` | `/ws`: an optional per-dial preparation (a remote bb's session cookie), subscribe, invalidate, debounce, re-fetch (at most once a second), a ping every 30 s and a 45 s silence timeout that drops a socket gone quiet, reconnect, and scrubbing every dial header value out of failure text. |
 | `BBIconCore/Connect/ConnectCredential.swift` | `Pairing` (validated, credential redacted from every rendering) and the `PairingStore` protocol. |
 | `BBIconCore/Connect/ConnectPairing.swift` | Parse the pasted code or JSON, redeem it at getbb.app, validate the answer, name each refusal. |
@@ -132,8 +132,13 @@ into `BBIconCore` instead.
   `~/.bb/local-access-token` (bb creates it, mode 0600, at a start that finds none, and
   keeps it across restarts) and sends `Authorization: Bearer bbl_<contents, trimmed>` on
   every request and `/ws` upgrade, only when the runtime file's `serverUrl` host is
-  `localhost`, 127.0.0.0/8, or `::1` (bb's `isLoopbackHostname`, copied, not improved),
-  and never to a remote bb or the relay. No file (any bb before 0.52.0) sends nothing; a
+  `localhost`, 127.0.0.0/8, `::1`, or IPv4-mapped 127.0.0.0/8 (bb's `isLoopbackHostname`
+  over a Node `BlockList`, copied, not improved), and never to a remote bb or the relay.
+  The runtime file's IPv4 host is first rewritten as WHATWG's `new URL` reads it, as the
+  CLI's is, and only that canonical spelling is trusted, so the host tested is the host
+  dialled. Every loopback request and upgrade goes through no proxy (`LoopbackDial`):
+  the token travels in plain HTTP, and macOS exempts only 127.0.0.1 and `::1` from a
+  proxy by itself. The token file is read only if it is a regular file of at most 4 KiB. No file (any bb before 0.52.0) sends nothing; a
   file that cannot be used is named in the `.runtime` row and sends nothing. With sign-in
   not required, bb ignores a stale or foreign token, so sending it is always safe. It is
   re-read with the runtime file — on a watch event for either file, the poll, and every

@@ -84,9 +84,17 @@ final class AppCoordinator {
             }
         )
         runtimeSession = RuntimeSession(
-            readFile: { try RuntimeFile.contentsIfPresent(atPath: AppCoordinator.dataFilePath(RuntimeFile.fileName)) },
+            readFile: {
+                try RuntimeFile.contentsIfPresent(
+                    atPath: AppCoordinator.dataFilePath(RuntimeFile.fileName), limit: RuntimeFile.sizeLimit
+                )
+            },
             // Sent only to a loopback bb, by `ServerConnection`.
-            readAccessToken: { try RuntimeFile.contentsIfPresent(atPath: AppCoordinator.dataFilePath(LocalAccessToken.fileName)) },
+            readAccessToken: {
+                try RuntimeFile.contentsIfPresent(
+                    atPath: AppCoordinator.dataFilePath(LocalAccessToken.fileName), limit: LocalAccessToken.sizeLimit
+                )
+            },
             // EPERM means the process exists but belongs to someone else:
             // alive, as far as "is bb's pid dead" is concerned.
             isProcessAlive: { pid in kill(pid, 0) == 0 || errno == EPERM },

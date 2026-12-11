@@ -18,6 +18,9 @@ Keeps working when bb is set to require sign-in.
   authentication". It now presents the local access token bb keeps for programs
   on this Mac, as bb's own command-line tool does, and only to the bb on this
   Mac. There is nothing to set up, and with sign-in not required nothing changes.
+  That token never goes through a proxy set up in System Settings, and a bb
+  address written as an IPv4-mapped one (`::ffff:127.0.0.1`) gets it as it does
+  from bb's command-line tool.
 
 ### Changed
 

@@ -61,7 +61,7 @@ struct ServerConnectionLocalAccessTests {
 
     @Test(
         "a runtime file naming a host that is not loopback gets no token",
-        arguments: ["192.168.1.5", "bb.example", "localhost.example", "[::ffff:127.0.0.1]"]
+        arguments: ["192.168.1.5", "bb.example", "localhost.example", "[::ffff:10.0.0.1]", "[::127.0.0.1]"]
     )
     func noTokenOffLoopback(host: String) async throws {
         let h = Harness()
@@ -74,7 +74,7 @@ struct ServerConnectionLocalAccessTests {
         #expect(h.http.headers.allSatisfy { $0.headers["Authorization"] == nil })
     }
 
-    @Test("a loopback name or address gets the token", arguments: ["localhost", "127.0.0.1", "127.1.2.3", "[::1]"])
+    @Test("a loopback name or address gets the token", arguments: ["localhost", "127.0.0.1", "127.1.2.3", "[::1]", "[::ffff:127.0.0.1]"])
     func tokenOnEveryLoopbackForm(host: String) async throws {
         let h = Harness()
         h.connection.apply(try h.running(Self.portA, host: host, access: try Self.access()))
