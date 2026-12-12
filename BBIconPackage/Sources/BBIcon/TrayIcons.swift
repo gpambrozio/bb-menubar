@@ -1,4 +1,5 @@
 import AppKit
+import BBConnectKit
 import BBIconCore
 
 /// The five bucket glyphs, as template images so they invert with the menu

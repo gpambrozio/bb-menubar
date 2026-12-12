@@ -1,3 +1,4 @@
+import BBConnectKit
 import Clocks
 import Foundation
 import Testing
@@ -138,6 +139,14 @@ struct PairingControllerTests {
         #expect(await h.controller.pair(input: "code-test") == .failed(ConnectPairingError.expired.message))
         #expect(h.keychain.saves == 0)
         #expect(h.paired == nil)
+    }
+
+    @Test("an answer that cannot be read is named in bb Icon's words, and stores nothing")
+    func unreadableAnswerIsWorded() async throws {
+        let h = await Harness()
+        await h.http.respond(Self.redeemPath, body: "not json")
+        #expect(await h.controller.pair(input: "code-test") == .failed(ConnectWording.text(for: ConnectPairingError.unreadableAnswer)))
+        #expect(h.keychain.saves == 0)
     }
 
     @Test("a pairing replaced by a new one is named for removal at the dashboard, and nothing is revoked")

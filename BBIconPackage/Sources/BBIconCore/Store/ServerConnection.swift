@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 
 /// The one bb server the tray watches: where it is, and what to send with
@@ -42,7 +43,7 @@ enum ServerTarget: Equatable {
     func prepareDial(http: any HTTPClient) -> RealtimeSession.DialPreparation? {
         switch self {
         case .local: nil
-        case .remote(let pairing): { try await ConnectSession.dialHeaders(pairing: pairing, http: http) }
+        case .remote(let pairing): { try await ConnectWording.dialHeaders(pairing: pairing, http: http) }
         }
     }
 
@@ -374,7 +375,7 @@ public final class ServerConnection {
         guard epoch == probeEpoch else { return }
         probeTask = nil
         // `.live` has no message: the session's own error is the one to show.
-        probeMessage = finding.message(handle: handle)
+        probeMessage = ConnectWording.message(for: finding, handle: handle)
         showFetchError()
     }
 

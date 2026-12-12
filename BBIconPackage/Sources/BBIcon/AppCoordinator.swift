@@ -1,4 +1,5 @@
 import AppKit
+import BBConnectKit
 import BBIconCore
 import ServiceManagement
 import SwiftUI
@@ -46,12 +47,12 @@ final class AppCoordinator {
     /// row, and rebuilding the menu for each is work nobody sees.
     private static let rebuildDebounce = Duration.milliseconds(120)
 
-    init(pairingStore: any PairingStore = KeychainPairingStore()) {
+    init(pairingStore: any SinglePairingStore = OnePairingStore.keychain()) {
         let store = ThreadStore()
         self.store = store
         // One HTTP client for the app's lifetime, shared by every server, the
         // relay's probe and desktop sessions, and getbb.app's redeem.
-        let http = URLSessionHTTPClient()
+        let http = DirectLoopbackHTTPClient()
         let connection = ServerConnection(
             store: store,
             http: http,

@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 
 /// bb's local access token, which lets a program on this Mac through bb's

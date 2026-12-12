@@ -1,0 +1,197 @@
+import BBConnectKit
+import Foundation
+import Security
+import Testing
+@testable import BBIconCore
+
+/// bb Icon's one pairing per Mac on top of the kit's store of one per handle.
+/// The contract runs against the fake `PairingController`'s tests use, the
+/// adapter over a fake kit store, and the adapter over the real Keychain.
+/// Each Keychain test uses its own service name, never the app's, and deletes
+/// its items before it returns.
+@Suite(.serialized)
+struct OnePairingStoreTests {
+    private static func pairing(_ handle: String) throws -> Pairing {
+        try Pairing(
+            serverURL: try #require(URL(string: "https://\(handle).getbb.app")),
+            handle: handle,
+            machineId: "m-\(handle)",
+            credential: "cred-test-\(handle)"
+        )
+    }
+
+    private static func testService() -> String {
+        "br.eng.gustavo.bb-menubar.connect.test.\(UUID().uuidString)"
+    }
+
+    /// Empty, save, replace, delete, delete again.
+    private static func exerciseContract(_ store: any SinglePairingStore) throws {
+        #expect(try store.load() == nil)
+        let first = try pairing("mini")
+        try store.save(first)
+        #expect(try store.load() == first)
+        let second = try pairing("studio")
+        try store.save(second)
+        #expect(try store.load() == second)
+        try store.delete()
+        #expect(try store.load() == nil)
+        // Forgetting what is already gone is not an error.
+        try store.delete()
+    }
+
+    /// Deletes every item of `service`, whatever its account.
+    private static func clean(_ service: String) {
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+        ] as CFDictionary)
+    }
+
+    /// Puts `data` in an item directly, as bb Icon 0.2.5 or something else
+    /// might have.
+    private static func plant(_ data: String, service: String, account: String) throws {
+        let add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: Data(data.utf8),
+        ]
+        try #require(SecItemAdd(add as CFDictionary, nil) == errSecSuccess)
+    }
+
+    /// Every account of `service`.
+    private static func accounts(_ service: String) -> Set<String> {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnAttributes as String: true,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return [] }
+        return Set((result as? [[String: Any]] ?? []).compactMap { $0[kSecAttrAccount as String] as? String })
+    }
+
+    // MARK: - The contract
+
+    @Test("the fake keeps the store contract")
+    func fakeKeepsContract() throws {
+        try Self.exerciseContract(FakePairingStore())
+    }
+
+    @Test("the adapter keeps the store contract over the kit's store")
+    func adapterKeepsContract() throws {
+        try Self.exerciseContract(OnePairingStore(store: FakeHandlePairingStore()))
+    }
+
+    @Test("the Keychain store keeps the store contract")
+    func keychainKeepsContract() throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        try Self.exerciseContract(OnePairingStore.keychain(service: service))
+    }
+
+    // MARK: - One pairing per Mac
+
+    @Test("a save removes every other item, readable or not, first")
+    func saveRemovesOthers() throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini"), try Self.pairing("studio")], unreadable: ["pairing"])
+        try OnePairingStore(store: kit).save(try Self.pairing("studio"))
+        #expect(kit.contents == StoredPairings(pairings: [try Self.pairing("studio")]))
+        #expect(Set(kit.deletedHandles) == ["mini", "pairing"])
+    }
+
+    @Test("a save whose cleanup fails stores nothing, so no older pairing loads in its place")
+    func saveStopsAtFailedCleanup() throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini")])
+        kit.failDelete("denied")
+        #expect(throws: FakeHandlePairingStore.Failure(message: "denied")) {
+            try OnePairingStore(store: kit).save(try Self.pairing("studio"))
+        }
+        #expect(kit.contents == StoredPairings(pairings: [try Self.pairing("mini")]))
+    }
+
+    @Test("a delete removes every item")
+    func deleteRemovesAll() throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini"), try Self.pairing("studio")], unreadable: ["x"])
+        try OnePairingStore(store: kit).delete()
+        #expect(kit.contents == StoredPairings())
+    }
+
+    @Test("an unreadable item is named when there is no pairing, and hides none that there is")
+    func unreadableItems() throws {
+        #expect(throws: SinglePairingStoreError.unreadable) {
+            try OnePairingStore(store: FakeHandlePairingStore(unreadable: ["mini"])).load()
+        }
+        let both = FakeHandlePairingStore([try Self.pairing("studio")], unreadable: ["mini"])
+        #expect(try OnePairingStore(store: both).load() == Self.pairing("studio"))
+    }
+
+    @Test("the old item is moved before every load, and its failure is the load's")
+    func movesOldItemFirst() throws {
+        let kit = FakeHandlePairingStore()
+        let moved = try Self.pairing("mini")
+        let store = OnePairingStore(store: kit) { try kit.save(moved) }
+        #expect(try store.load() == moved)
+        let failing = OnePairingStore(store: kit) { throw FakeHandlePairingStore.Failure(message: "locked") }
+        #expect(throws: FakeHandlePairingStore.Failure(message: "locked")) { try failing.load() }
+    }
+
+    @Test("an unreadable item points to pairing again, not to Forget")
+    func unreadableMessage() {
+        #expect(SinglePairingStoreError.unreadable.message
+            == "bb Icon's bb Connect pairing in the Keychain cannot be read. Connect to a remote bb again to replace it.")
+    }
+
+    // MARK: - The Keychain, and bb Icon 0.2.5's item
+
+    @Test("0.2.5's item, under the fixed account, is moved to its handle and read")
+    func keychainMovesOldItem() throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        try Self.plant(
+            #"{"serverURL":"https://mini.getbb.app","handle":"mini","machineId":"m-mini","credential":"cred-test-mini"}"#,
+            service: service, account: "pairing"
+        )
+        let store = OnePairingStore.keychain(service: service)
+        #expect(try store.load() == Self.pairing("mini"))
+        #expect(Self.accounts(service) == ["mini"])
+        #expect(try store.load() == Self.pairing("mini"))
+    }
+
+    @Test("a server whose handle is the old account's name keeps its pairing")
+    func keychainKeepsPairingNamedLikeTheOldAccount() throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        try Self.plant(
+            #"{"serverURL":"https://pairing.getbb.app","handle":"pairing","machineId":"m-pairing","credential":"cred-test-pairing"}"#,
+            service: service, account: "pairing"
+        )
+        let store = OnePairingStore.keychain(service: service)
+        #expect(try store.load() == Self.pairing("pairing"))
+        #expect(try store.load() == Self.pairing("pairing"))
+    }
+
+    @Test("a save leaves one item, under the new pairing's handle")
+    func keychainSaveLeavesOneItem() throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        try Self.plant("not a pairing", service: service, account: "mini")
+        let store = OnePairingStore.keychain(service: service)
+        #expect(throws: SinglePairingStoreError.unreadable) { try store.load() }
+        try store.save(try Self.pairing("studio"))
+        #expect(Self.accounts(service) == ["studio"])
+        #expect(try store.load() == Self.pairing("studio"))
+    }
+
+    @Test("an item naming a server outside getbb.app is unreadable, not trusted")
+    func keychainForeignServer() throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        try Self.plant(
+            #"{"serverURL":"https://evil.example","handle":"mini","machineId":"m-mini","credential":"cred-test-mini"}"#,
+            service: service, account: "mini"
+        )
+        #expect(throws: SinglePairingStoreError.unreadable) { try OnePairingStore.keychain(service: service).load() }
+    }
+}

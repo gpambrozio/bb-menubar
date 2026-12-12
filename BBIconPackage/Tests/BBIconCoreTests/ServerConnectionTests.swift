@@ -1,3 +1,4 @@
+import BBConnectKit
 import Clocks
 import Foundation
 import Testing
@@ -594,7 +595,7 @@ struct ServerConnectionTests {
         h.connection.setPairing(try h.pairing())
         h.connection.apply(.notRunning(error: nil))
         try await h.dialled(0).simulateOpen()
-        let expected = finding.message(handle: Self.handle) ?? BBAPIError.authenticationRequired.message
+        let expected = ConnectWording.message(for: finding, handle: Self.handle) ?? BBAPIError.authenticationRequired.message
         await eventually { h.store.state.errors == [expected] && h.http.answered.contains("\(Self.remote) /api/connect/servers") }
         #expect(h.store.state.errors == [expected])
         #expect(h.store.state.status == .reconnecting)
@@ -606,8 +607,8 @@ struct ServerConnectionTests {
     @Test(
         "a session the relay will not start is named, and nothing is dialled",
         arguments: [
-            (401, #"{"error":"unauthorized"}"#, 401, "", ConnectSessionError.revoked(handle: "mini").message),
-            (503, "", 200, liveBody, ConnectSessionError.failed("HTTP 503").message),
+            (401, #"{"error":"unauthorized"}"#, 401, "", ConnectWording.revoked(handle: "mini")),
+            (503, "", 200, liveBody, ConnectWording.text(for: ConnectSessionError.failed("HTTP 503"))),
         ]
     )
     func refusedSessionIsNamed(_ status: Int, _ body: String, _ healthStatus: Int, _ health: String, _ expected: String) async throws {
@@ -657,7 +658,7 @@ struct ServerConnectionTests {
         h.http.setHealth(Self.remote, status: 503, body: "")
         let pairing = try h.pairing()
         let reference = FakeHTTPClient(["/api/connect/servers": (503, Data())])
-        let expected = try #require(await ConnectHealth.probe(pairing: pairing, http: reference).message(handle: Self.handle))
+        let expected = try #require(ConnectWording.message(for: await ConnectHealth.probe(pairing: pairing, http: reference), handle: Self.handle))
         h.connection.setPairing(pairing)
         h.connection.apply(.notRunning(error: nil))
         try await h.dialled(0).simulateOpen()
@@ -682,7 +683,7 @@ struct ServerConnectionTests {
         await h.clock.advance(by: RealtimeSession.initialBackoff)
         await eventually { h.factory.transports.count == 2 }
         try h.transport(1).simulateClose()
-        let revoked = try #require(ConnectHealthFinding.revoked.message(handle: Self.handle))
+        let revoked = ConnectWording.revoked(handle: Self.handle)
         await eventually { h.store.state.errors == [revoked] }
         #expect(h.store.state.errors == [revoked])
         #expect(h.http.probes == 2)

@@ -1,14 +1,15 @@
-import Foundation
+import BBConnectKit
 import BBIconCore
+import Foundation
 
-/// An in-memory `PairingStore` that records what was asked of it and can be
-/// told to fail, so everything above the Keychain is tested without it.
-/// `KeychainPairingStoreTests` runs the same contract against this fake and
+/// An in-memory `SinglePairingStore` that records what was asked of it and
+/// can be told to fail, so everything above the Keychain is tested without
+/// it. `OnePairingStoreTests` runs the same contract against this fake and
 /// the real store, so the two cannot drift apart.
 ///
-/// A class under a lock rather than an actor, because `PairingStore` is
-/// synchronous.
-final class FakePairingStore: PairingStore, @unchecked Sendable {
+/// A class under a lock rather than an actor, because `SinglePairingStore`
+/// is synchronous.
+final class FakePairingStore: SinglePairingStore, @unchecked Sendable {
     struct Failure: MessageError, Equatable {
         let message: String
     }

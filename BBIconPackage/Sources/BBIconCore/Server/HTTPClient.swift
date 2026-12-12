@@ -1,69 +1,37 @@
+import BBConnectKit
 import Foundation
 
-/// One HTTP round trip, injected so `BBAPI` is tested against a table of
-/// answers instead of a running bb.
-public protocol HTTPClient: Sendable {
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
-}
-
-/// The production client. Ephemeral, so nothing about bb is written to disk,
-/// and never answered from a cache: every fetch is a re-read after bb said
-/// something changed. bb is on loopback, so a request that takes 10 s is a
-/// hung server, not a slow network.
-///
-/// The request timeout only bounds the wait between bytes, so a server that
-/// trickles its answer could hold one request open indefinitely. The
-/// resource timeout bounds each request as a whole at 30 s.
-///
-/// Cookies are neither stored nor sent: every request carries exactly the
-/// headers its caller set.
-///
-/// Redirects are never followed. bb's API does not redirect, and a followed
-/// redirect carries the request's headers — a remote bb's
-/// `x-bb-connect-machine` credential among them — to whatever host the
-/// `Location` names. A 3xx is handed back as the answer instead, and each
-/// caller classifies it like any other refusal.
-///
-/// A loopback URL never goes through a proxy (see `LoopbackDial`); every
-/// other one — the relay, getbb.app — uses the system's proxy settings.
-public struct URLSessionHTTPClient: HTTPClient {
-    private let session: URLSession
-    /// `session`, with every proxy turned off, for loopback URLs.
-    private let loopbackSession: URLSession
+/// The production HTTP client: BBConnectKit's `URLSessionHTTPClient` —
+/// ephemeral, never answered from a cache, no cookies stored or sent, a 10 s
+/// request and 30 s resource timeout, and no redirect ever followed (a
+/// followed redirect would carry a remote bb's `x-bb-connect-machine`
+/// credential, or the local access token, to whatever host `Location`
+/// names) — twice: one with the system's proxy settings, for the relay and
+/// getbb.app, and one with every proxy turned off, for a loopback URL (see
+/// `LoopbackDial`).
+public struct DirectLoopbackHTTPClient: HTTPClient {
+    private let client: URLSessionHTTPClient
+    /// `client`, with every proxy turned off, for loopback URLs.
+    private let loopbackClient: URLSessionHTTPClient
 
     public init() {
-        self.init(configuration: Self.defaultConfiguration())
+        self.init(baseConfiguration: URLSessionHTTPClient.defaultConfiguration)
     }
 
-    /// Tests pass `defaultConfiguration()` with a stub `URLProtocol` added.
-    init(configuration: URLSessionConfiguration) {
-        session = URLSession(configuration: configuration, delegate: RedirectRefusal(), delegateQueue: nil)
-        // A session's `configuration` is a copy, so this changes neither
-        // `session` nor the caller's.
-        let direct = session.configuration
+    /// `baseConfiguration` is called once per client, so turning proxies off
+    /// for the loopback one changes neither the other nor the caller's.
+    /// Tests pass `defaultConfiguration()` with a stub `URLProtocol` or a
+    /// proxy added.
+    init(baseConfiguration: () -> URLSessionConfiguration) {
+        client = URLSessionHTTPClient(configuration: baseConfiguration())
+        let direct = baseConfiguration()
         LoopbackDial.turnOffProxies(direct)
-        loopbackSession = URLSession(configuration: direct, delegate: RedirectRefusal(), delegateQueue: nil)
-    }
-
-    static func defaultConfiguration() -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 30
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        // No cookie store. The relay's desktop session is minted over this
-        // client and belongs on one `/ws` upgrade only; a `Set-Cookie` that
-        // came with it must not be kept and replayed on every later request.
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieAcceptPolicy = .never
-        return configuration
+        loopbackClient = URLSessionHTTPClient(configuration: direct)
     }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let session = request.url.map(LoopbackDial.isRequired) == true ? loopbackSession : session
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (data, http)
+        let loopback = request.url.map(LoopbackDial.isRequired) == true
+        return try await (loopback ? loopbackClient : client).send(request)
     }
 }
 
@@ -93,19 +61,5 @@ enum LoopbackDial {
             kCFNetworkProxiesProxyAutoConfigEnable as String: 0,
             kCFNetworkProxiesProxyAutoDiscoveryEnable as String: 0,
         ]
-    }
-}
-
-/// Declines every redirect, so `URLSession` returns the 3xx itself. Stateless,
-/// so `Sendable` as checked, not `@unchecked`.
-final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
     }
 }

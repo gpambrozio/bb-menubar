@@ -1,25 +1,34 @@
+import BBConnectKit
 import Foundation
 import Testing
 @testable import BBIconCore
 
 /// Against the remote bb this Mac is paired with, through the getbb.app
-/// relay, using the pairing the app stored in the Keychain. Opt-in, because it
-/// needs a real pairing, reads the user's real threads, and may raise a
-/// Keychain prompt. Answer it with **Allow**, not Always Allow: that would add
-/// the test runner to the item's access list for good.
+/// relay, using the pairing the app stored in the Keychain (in its handle's
+/// account: run bb Icon once after updating from 0.2.5 or earlier, so it
+/// moves the old item). Opt-in, because it needs a real pairing, reads the
+/// user's real threads, and may raise a Keychain prompt. Answer it with
+/// **Allow**, not Always Allow: that would add the test runner to the item's
+/// access list for good.
 ///
 ///     BB_ICON_LIVE_REMOTE=1 swift test --package-path BBIconPackage --filter LiveRemoteTests
 ///
-/// It only reads the stored item, never writes or deletes it, and never calls
-/// `openThread`: that would navigate every bb window on every client of the
-/// server. Nothing here prints the pairing, and no expectation mentions it,
+/// It only reads the stored item, never writes, moves, or deletes it, and
+/// never calls `openThread`: that would navigate every bb window on every
+/// client of the server. Nothing here prints the pairing, and no expectation mentions it,
 /// so a failure cannot quote the credential.
 struct LiveRemoteTests {
     nonisolated static var enabled: Bool { ProcessInfo.processInfo.environment["BB_ICON_LIVE_REMOTE"] == "1" }
 
+    /// The stored pairing, read without `OnePairingStore.load()`, which
+    /// would first move an old item.
+    static func storedPairing() throws -> Pairing? {
+        try KeychainPairingStore(service: OnePairingStore.service).loadAll().pairings.first
+    }
+
     @Test("the paired remote bb's snapshot decodes whole through the relay", .enabled(if: enabled))
     func liveRemoteSnapshotDecodes() async throws {
-        guard let pairing = try KeychainPairingStore().load() else {
+        guard let pairing = try Self.storedPairing() else {
             Issue.record("No bb Connect pairing is stored. Pair from the menu first.")
             return
         }
@@ -40,7 +49,7 @@ struct LiveRemoteTests {
     @Test("the paired remote bb's /ws opens with a freshly minted session", .enabled(if: enabled))
     @MainActor
     func liveRemoteSocketOpens() async throws {
-        guard let pairing = try KeychainPairingStore().load() else {
+        guard let pairing = try Self.storedPairing() else {
             Issue.record("No bb Connect pairing is stored. Pair from the menu first.")
             return
         }

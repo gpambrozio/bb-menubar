@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 import Testing
 @testable import BBIconCore
@@ -7,18 +8,25 @@ import Testing
 /// `Location` names. Both production sessions refuse every redirect, so a 3xx
 /// comes back as the answer and is classified like any other refusal.
 struct RedirectRefusalTests {
-    @Test("the HTTP client hands a 307 back instead of following it to its Location")
-    func httpClientDoesNotFollowRedirects() async throws {
-        let configuration = URLSessionHTTPClient.defaultConfiguration()
-        configuration.protocolClasses = [RedirectingStubProtocol.self]
-        let client = URLSessionHTTPClient(configuration: configuration)
-        var request = URLRequest(url: try #require(URL(string: "https://\(RedirectingStubProtocol.relayHost)/api/v1/projects")))
+    /// Through the relay, and to a loopback bb, which goes through the
+    /// client's second, proxy-free session.
+    @Test("the HTTP client hands a 307 back instead of following it to its Location", arguments: [
+        "https://\(RedirectingStubProtocol.relayHost)/api/v1/projects",
+        "http://\(RedirectingStubProtocol.loopbackHost):61234/api/v1/projects",
+    ])
+    func httpClientDoesNotFollowRedirects(url: String) async throws {
+        let client = DirectLoopbackHTTPClient(baseConfiguration: {
+            let configuration = URLSessionHTTPClient.defaultConfiguration()
+            configuration.protocolClasses = [RedirectingStubProtocol.self]
+            return configuration
+        })
+        var request = URLRequest(url: try #require(URL(string: url)))
         request.setValue("cred-test", forHTTPHeaderField: "x-bb-connect-machine")
 
         let (_, response) = try await client.send(request)
 
         #expect(response.statusCode == 307)
-        #expect(RedirectingStubProtocol.requestedHosts == [RedirectingStubProtocol.relayHost])
+        #expect(!RedirectingStubProtocol.requestedHosts.contains(RedirectingStubProtocol.elsewhereHost))
     }
 
     @Test("the WebSocket upgrade refuses a redirect")
@@ -54,13 +62,16 @@ struct RedirectRefusalTests {
     }
 }
 
-/// Answers every request to `relayHost` with a 307 to `elsewhere.test`, the
-/// way `URLSession`'s own HTTP loader reports a redirect: first offered to
-/// the delegate, then delivered as the response if the delegate declines.
+/// Answers every request to `relayHost` or `loopbackHost` with a 307 to
+/// `elsewhereHost`, the way `URLSession`'s own HTTP loader reports a
+/// redirect: first offered to the delegate, then delivered as the response if
+/// the delegate declines.
 /// Any other host answers 200, so a followed redirect shows up both in
 /// `requestedHosts` and in the status.
 final class RedirectingStubProtocol: URLProtocol, @unchecked Sendable {
     static let relayHost = "relay.test"
+    static let loopbackHost = "127.1.2.3"
+    static let elsewhereHost = "elsewhere.test"
     private static let lock = NSLock()
     nonisolated(unsafe) private static var hosts: [String] = []
 
@@ -72,7 +83,7 @@ final class RedirectingStubProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         guard let client, let url = request.url, let host = url.host() else { return }
         Self.lock.withLock { Self.hosts.append(host) }
-        if host == Self.relayHost, let target = URL(string: "https://elsewhere.test/steal"),
+        if host == Self.relayHost || host == Self.loopbackHost, let target = URL(string: "https://\(Self.elsewhereHost)/steal"),
            let response = HTTPURLResponse(
                url: url, statusCode: 307, httpVersion: "HTTP/1.1", headerFields: ["Location": target.absoluteString]
            ) {
