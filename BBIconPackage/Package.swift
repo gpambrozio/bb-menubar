@@ -12,7 +12,7 @@ let package = Package(
         // bb Connect pairing, desktop sessions, the relay probe, the Keychain
         // store, and the HTTP client, shared with bb shell. Private for now:
         // resolving it needs a GitHub account with access to the repository.
-        .package(url: "https://github.com/gpambrozio/BBConnectKit", revision: "09203e60f0e4da98a528c8f203e75c7f8196ef7d"),
+        .package(url: "https://github.com/gpambrozio/BBConnectKit", revision: "24b84e5c551f2a5ed9b45a53e91c9d5e06c0a103"),
         // TestClock, so timers (debounce, reconnect backoff) are tested
         // deterministically instead of with real sleeps. Tests only.
         .package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.0.4"),

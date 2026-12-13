@@ -11,11 +11,11 @@ import Testing
 /// its items before it returns.
 @Suite(.serialized)
 struct OnePairingStoreTests {
-    private static func pairing(_ handle: String) throws -> Pairing {
+    private static func pairing(_ handle: String, machineId: String? = nil) throws -> Pairing {
         try Pairing(
             serverURL: try #require(URL(string: "https://\(handle).getbb.app")),
             handle: handle,
-            machineId: "m-\(handle)",
+            machineId: machineId ?? "m-\(handle)",
             credential: "cred-test-\(handle)"
         )
     }
@@ -159,6 +159,25 @@ struct OnePairingStoreTests {
         #expect(try store.loadNamingDisplaced() == LoadedPairing(pairing: studio, displaced: []))
     }
 
+    /// Pairing the same server again from 0.2.5 makes another device for the
+    /// same handle; the move saves over the later version's, which is still
+    /// listed at getbb.app. A copy of the same device (a move cut off before
+    /// it deleted the old item, run again) is no new device.
+    @Test("a pairing the move saved over is displaced only when it was another device", arguments: [
+        ("m-mini-0.2.6", ["mini"]),
+        ("m-mini-0.2.5", []),
+    ] as [(String, [String])])
+    func moveOverSameHandle(storedMachine: String, expected: [String]) throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini", machineId: storedMachine)])
+        let moved = try Self.pairing("mini", machineId: "m-mini-0.2.5")
+        let store = OnePairingStore(store: kit) {
+            try kit.save(moved)
+            return moved
+        }
+        #expect(try store.loadNamingDisplaced() == LoadedPairing(pairing: moved, displaced: expected))
+        #expect(kit.contents == StoredPairings(pairings: [moved]))
+    }
+
     /// A move cut off after it saved, before the others were removed, leaves
     /// two pairings and no old item: neither is dialled.
     @Test("two pairings and no old item are named, not chosen between")
@@ -240,6 +259,27 @@ struct OnePairingStoreTests {
         #expect(try store.loadNamingDisplaced() == LoadedPairing(pairing: try Self.pairing("studio"), displaced: ["mini"]))
         #expect(Self.accounts(service) == ["studio"])
         #expect(try store.loadNamingDisplaced() == LoadedPairing(pairing: try Self.pairing("studio"), displaced: []))
+    }
+
+    /// 0.2.6 pairs with mini; 0.2.5 pairs with mini again, another device.
+    @Test("after a downgrade, 0.2.5's new device for the same server displaces the later one", arguments: [
+        ("m-mini-2", ["mini"]),
+        ("m-mini", []),
+    ] as [(String, [String])])
+    func keychainDowngradeSameHandle(oldMachine: String, expected: [String]) throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        let store = OnePairingStore.keychain(service: service)
+        try store.save(try Self.pairing("mini"))
+        try Self.plant(
+            #"{"serverURL":"https://mini.getbb.app","handle":"mini","machineId":"\#(oldMachine)","credential":"cred-test-mini-2"}"#,
+            service: service, account: "pairing"
+        )
+        let moved = try Self.pairing("mini", machineId: oldMachine)
+        let loaded = try store.loadNamingDisplaced()
+        #expect(loaded.displaced == expected)
+        #expect(loaded.pairing?.machineId == moved.machineId)
+        #expect(Self.accounts(service) == ["mini"])
     }
 
     /// As above, but 0.2.5's item has been damaged since: which pairing was

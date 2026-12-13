@@ -108,16 +108,23 @@ public struct OnePairingStore: SinglePairingStore {
     }
 
     /// The pairing there is. The old item's pairing, when there is one,
-    /// is it, and every other item is removed and named as displaced.
+    /// is it, and every other item is removed and named as displaced. So is
+    /// a pairing the move saved over: the same handle, another device
+    /// (machine id). A copy of the same device, left by a move cut off before
+    /// it deleted the old item, is not named.
     /// Otherwise a pairing beside any other item, readable or not, is named
     /// rather than chosen between, and both are kept: dialling the wrong
     /// server is worse than asking to pair again. An unreadable item alone is
     /// named as unreadable.
     public func loadNamingDisplaced() throws -> LoadedPairing {
+        let before = try store.loadAll().pairings
         if let moved = try moveOldItem() {
-            let displaced = try store.handles().filter { $0 != moved.handle }
+            var displaced = try store.handles().filter { $0 != moved.handle }
             for handle in displaced {
                 try store.delete(handle: handle)
+            }
+            if let overwritten = before.first(where: { $0.handle == moved.handle }), overwritten.machineId != moved.machineId {
+                displaced.append(moved.handle)
             }
             return LoadedPairing(pairing: moved, displaced: displaced)
         }
