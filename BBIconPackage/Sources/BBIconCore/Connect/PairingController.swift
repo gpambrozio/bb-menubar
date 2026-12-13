@@ -141,8 +141,9 @@ public final class PairingController {
         let asked = generation
         let pairingStore = self.pairingStore
         let result = await executor.run { try pairingStore.loadNamingDisplaced() }
-        if case .success(let loaded) = result, !loaded.displaced.isEmpty {
-            loadNotice = loaded.displaced.map(Self.replacedStillListed(handle:)).joined(separator: "\n\n")
+        if case .success(let loaded) = result, !loaded.displaced.isEmpty || !loaded.maybeDisplaced.isEmpty {
+            loadNotice = (loaded.displaced.map(Self.replacedStillListed(handle:)) + loaded.maybeDisplaced.map(Self.replacedMaybeListed(handle:)))
+                .joined(separator: "\n\n")
         }
         guard asked == generation else { return nil }
         switch result {
@@ -180,6 +181,13 @@ public final class PairingController {
     public static func replacedStillListed(handle: String) -> String {
         "bb Icon no longer uses its earlier pairing with \(handle), but getbb.app still lists it as a device. "
             + "Remove it at getbb.app/dashboard to free its machine slot."
+    }
+
+    /// After a load saved over `handle`'s pairing without being able to read
+    /// it, its device is unknown: it may still be listed at getbb.app.
+    public static func replacedMaybeListed(handle: String) -> String {
+        "bb Icon replaced an earlier pairing with \(handle) that it could not read, so getbb.app may still list an earlier device for it. "
+            + "If it does, remove it at getbb.app/dashboard to free its machine slot."
     }
 
     /// The Forget confirmation's text: what Forget does, and what it cannot.

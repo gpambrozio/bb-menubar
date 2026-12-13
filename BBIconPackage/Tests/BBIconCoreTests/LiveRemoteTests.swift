@@ -20,10 +20,36 @@ import Testing
 struct LiveRemoteTests {
     nonisolated static var enabled: Bool { ProcessInfo.processInfo.environment["BB_ICON_LIVE_REMOTE"] == "1" }
 
-    /// The stored pairing, read without `OnePairingStore.load()`, which
-    /// would first move an old item.
-    static func storedPairing() throws -> Pairing? {
-        try KeychainPairingStore(service: OnePairingStore.service).loadAll().pairings.first
+    /// The stored pairing, chosen as the tray chooses it: `OnePairingStore`'s
+    /// load, so storage the tray would refuse (two pairings, or a pairing
+    /// beside an unreadable item) fails here too rather than picking one. Its
+    /// default migration does nothing, so an old item is never moved.
+    static func storedPairing(service: String = OnePairingStore.service) throws -> Pairing? {
+        try OnePairingStore(store: KeychainPairingStore(service: service)).load()
+    }
+
+    /// Not live: the selection above, over disposable items in a service of
+    /// its own.
+    @Test("the live tests refuse storage the tray would refuse, rather than take the first handle")
+    func storedPairingRefusesAmbiguity() throws {
+        let service = "br.eng.gustavo.bb-menubar.connect.test.\(UUID().uuidString)"
+        let store = KeychainPairingStore(service: service)
+        defer {
+            try? store.delete(handle: "mini")
+            try? store.delete(handle: "studio")
+        }
+        func pairing(_ handle: String) throws -> Pairing {
+            try Pairing(
+                serverURL: try #require(URL(string: "https://\(handle).getbb.app")),
+                handle: handle, machineId: "m-\(handle)", credential: "cred-test-\(handle)"
+            )
+        }
+        try store.save(try pairing("mini"))
+        #expect(try Self.storedPairing(service: service) == pairing("mini"))
+        try store.save(try pairing("studio"))
+        #expect(throws: SinglePairingStoreError.several(readable: ["mini", "studio"], unreadable: [])) {
+            try Self.storedPairing(service: service)
+        }
     }
 
     @Test("the paired remote bb's snapshot decodes whole through the relay", .enabled(if: enabled))

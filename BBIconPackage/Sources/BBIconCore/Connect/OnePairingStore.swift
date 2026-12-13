@@ -26,12 +26,18 @@ public extension SinglePairingStore {
 /// What a load found, and what it removed.
 public struct LoadedPairing: Equatable, Sendable {
     public let pairing: Pairing?
-    /// The handle of every item the load removed to keep one pairing.
+    /// The handle of every item the load removed to keep one pairing, each a
+    /// device getbb.app still lists.
     public let displaced: [String]
+    /// Handles whose item the load saved over without being able to read it
+    /// first: an earlier device may still be listed, or it may have been the
+    /// same one.
+    public let maybeDisplaced: [String]
 
-    public init(pairing: Pairing?, displaced: [String]) {
+    public init(pairing: Pairing?, displaced: [String], maybeDisplaced: [String] = []) {
         self.pairing = pairing
         self.displaced = displaced
+        self.maybeDisplaced = maybeDisplaced
     }
 }
 
@@ -96,7 +102,9 @@ public struct OnePairingStore: SinglePairingStore {
 
     /// `oldItem` reads the old item alone, without moving it: its pairing, or
     /// nil when there is none or it does not read as one. `item` reads the
-    /// item under one handle alone, nil likewise. `moveOldItem` runs before
+    /// item under one handle alone: nil when there is none, and an error when
+    /// there is one that cannot be read (refused, or not a pairing for that
+    /// handle). `moveOldItem` runs before
     /// every load, and returns the pairing the old item holds, if any.
     public init(
         store: any PairingStore,
@@ -116,16 +124,23 @@ public struct OnePairingStore: SinglePairingStore {
         return OnePairingStore(
             store: keychain,
             moveOldItem: { try keychain.migrateSingleAccountItem(service: service) },
-            oldItem: { try readItem(service: service, account: oldAccount) },
-            item: { handle in try readItem(service: service, account: handle).flatMap { $0.handle == handle.lowercased() ? $0 : nil } }
+            oldItem: { try readItem(service: service, account: oldAccount).flatMap { try? JSONDecoder().decode(Pairing.self, from: $0) } },
+            item: { handle in
+                guard let data = try readItem(service: service, account: handle) else { return nil }
+                // The decoder's own error is dropped: it can quote the data.
+                guard let pairing = try? JSONDecoder().decode(Pairing.self, from: data), pairing.handle == handle.lowercased() else {
+                    throw SinglePairingStoreError.unreadable
+                }
+                return pairing
+            }
         )
     }
 
-    /// One item's pairing, read alone (the file-based keychain, as
+    /// One item's data, read alone (the file-based keychain, as
     /// `KeychainPairingStore` without an access group): nil when there is
-    /// none or it does not read as a pairing. Only what a move needs to look
-    /// at first; every other read is the kit's.
-    static func readItem(service: String, account: String) throws -> Pairing? {
+    /// none. Only what a move needs to look at first; every other read is the
+    /// kit's.
+    static func readItem(service: String, account: String) throws -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -136,8 +151,7 @@ public struct OnePairingStore: SinglePairingStore {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         switch status {
-        // The decoder's own error is dropped: it can quote the data.
-        case errSecSuccess: return (result as? Data).flatMap { try? JSONDecoder().decode(Pairing.self, from: $0) }
+        case errSecSuccess: return result as? Data ?? Data()
         case errSecItemNotFound: return nil
         default: throw KeychainPairingStoreError.status(status, operation: .load)
         }
@@ -152,7 +166,8 @@ public struct OnePairingStore: SinglePairingStore {
     /// and named as displaced. So is a pairing the move saved over: the same
     /// handle, another device (machine id), read alone before the move. A
     /// copy of the same device, left by a move cut off before it deleted the
-    /// old item, is not named, nor is one that cannot be read. No other item
+    /// old item, is not named. One that is there but cannot be read is named
+    /// as maybe displaced: its device is unknown. No other item
     /// is read on that path, so one this build may not read cannot stop
     /// 0.2.5's pairing from loading. Otherwise the store is read once.
     /// Otherwise a pairing beside any other item, readable or not, is named
@@ -162,8 +177,14 @@ public struct OnePairingStore: SinglePairingStore {
     public func loadNamingDisplaced() throws -> LoadedPairing {
         // What the move will save over, if anything: the item under the old
         // item's handle, unless the old item already is it.
-        let overwritten = try oldItem().flatMap { old in
-            old.handle == Self.oldAccount ? nil : (try? item(old.handle))
+        var overwritten: Pairing?
+        var overwrittenUnknown: String?
+        if let old = try oldItem(), old.handle != Self.oldAccount {
+            do {
+                overwritten = try item(old.handle)
+            } catch {
+                overwrittenUnknown = old.handle
+            }
         }
         if let moved = try moveOldItem() {
             var displaced = try store.handles().filter { $0 != moved.handle }
@@ -173,7 +194,8 @@ public struct OnePairingStore: SinglePairingStore {
             if let overwritten, overwritten.handle == moved.handle, overwritten.machineId != moved.machineId {
                 displaced.append(moved.handle)
             }
-            return LoadedPairing(pairing: moved, displaced: displaced)
+            let maybeDisplaced = overwrittenUnknown == moved.handle ? [moved.handle] : []
+            return LoadedPairing(pairing: moved, displaced: displaced, maybeDisplaced: maybeDisplaced)
         }
         let stored = try store.loadAll()
         if let pairing = stored.pairings.first {

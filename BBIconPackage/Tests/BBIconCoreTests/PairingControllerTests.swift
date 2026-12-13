@@ -96,6 +96,19 @@ struct PairingControllerTests {
         #expect(h.controller.takeLoadNotice() == nil)
     }
 
+    @Test("a load that saved over an item it could not read says an earlier device may still be listed")
+    func loadNamesMaybeDisplacedPairing() async throws {
+        let mini = try Self.pairing("mini")
+        let h = await Harness(stored: mini)
+        h.keychain.displaceOnNextLoad([], maybe: ["mini"])
+        #expect(await h.controller.load() == mini)
+        #expect(h.controller.takeLoadNotice() == PairingController.replacedMaybeListed(handle: "mini"))
+        #expect(h.controller.takeLoadNotice() == nil)
+        #expect(PairingController.replacedMaybeListed(handle: "mini")
+            == "bb Icon replaced an earlier pairing with mini that it could not read, so getbb.app may still list an earlier device for it. "
+            + "If it does, remove it at getbb.app/dashboard to free its machine slot.")
+    }
+
     @Test("a load that removed nothing leaves no notice")
     func loadWithoutDisplacedLeavesNoNotice() async throws {
         let h = await Harness(stored: try Self.pairing("studio"))

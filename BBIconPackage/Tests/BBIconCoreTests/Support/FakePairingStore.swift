@@ -22,6 +22,7 @@ final class FakePairingStore: SinglePairingStore, @unchecked Sendable {
     private var saveCount = 0
     private var deleteCount = 0
     private var displaced: [String] = []
+    private var maybeDisplaced: [String] = []
 
     init(_ pairing: Pairing? = nil) {
         stored = pairing
@@ -38,14 +39,23 @@ final class FakePairingStore: SinglePairingStore, @unchecked Sendable {
     func failSave(_ message: String?) { lock.withLock { saveFailure = message.map(Failure.init) } }
     func failDelete(_ message: String?) { lock.withLock { deleteFailure = message.map(Failure.init) } }
     /// Makes the next successful load report `handles` as removed.
-    func displaceOnNextLoad(_ handles: [String]) { lock.withLock { displaced = handles } }
+    func displaceOnNextLoad(_ handles: [String], maybe: [String] = []) {
+        lock.withLock {
+            displaced = handles
+            maybeDisplaced = maybe
+        }
+    }
 
     func loadNamingDisplaced() throws -> LoadedPairing {
         let pairing = try load()
-        return LoadedPairing(pairing: pairing, displaced: lock.withLock {
-            defer { displaced = [] }
-            return displaced
-        })
+        let (sure, maybe) = lock.withLock {
+            defer {
+                displaced = []
+                maybeDisplaced = []
+            }
+            return (displaced, maybeDisplaced)
+        }
+        return LoadedPairing(pairing: pairing, displaced: sure, maybeDisplaced: maybe)
     }
 
     func load() throws -> Pairing? {

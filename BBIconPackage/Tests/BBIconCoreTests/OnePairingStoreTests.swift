@@ -183,6 +183,31 @@ struct OnePairingStoreTests {
         #expect(kit.contents == StoredPairings(pairings: [moved]))
     }
 
+    /// The item the move saves over may be there but unreadable (refused, or
+    /// damaged): its device is unknown, so it is named as maybe displaced.
+    /// An absent one is named as nothing.
+    @Test("a destination the move saves over unread is maybe displaced; an absent one is nothing", arguments: [
+        (true, ["mini"]),
+        (false, []),
+    ] as [(Bool, [String])])
+    func moveOverUnknownDestination(present: Bool, expected: [String]) throws {
+        let kit = FakeHandlePairingStore(present ? [try Self.pairing("mini", machineId: "m-mini-0.2.6")] : [])
+        let moved = try Self.pairing("mini", machineId: "m-mini-0.2.5")
+        let store = OnePairingStore(
+            store: kit,
+            moveOldItem: {
+                try kit.save(moved)
+                return moved
+            },
+            oldItem: { moved },
+            item: { handle in
+                guard kit.pairing(handle: handle) == nil else { throw FakeHandlePairingStore.Failure(message: "denied") }
+                return nil
+            }
+        )
+        #expect(try store.loadNamingDisplaced() == LoadedPairing(pairing: moved, displaced: [], maybeDisplaced: expected))
+    }
+
     /// After a downgrade the later version's item may be one this build may
     /// not read. It is removed by handle and named; nothing reads it.
     @Test("an item this build may not read does not stop 0.2.5's pairing from loading")
@@ -316,6 +341,23 @@ struct OnePairingStoreTests {
         let loaded = try store.loadNamingDisplaced()
         #expect(loaded.displaced == expected)
         #expect(loaded.pairing?.machineId == moved.machineId)
+        #expect(Self.accounts(service) == ["mini"])
+    }
+
+    /// As above, but the later version's item for mini has been damaged: the
+    /// move saves over it, and the device it was cannot be known.
+    @Test("after a downgrade, 0.2.5's device saved over an unreadable item for the same server is maybe displaced")
+    func keychainDowngradeOverUnreadableSameHandle() throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        let store = OnePairingStore.keychain(service: service)
+        try Self.plant("not a pairing", service: service, account: "mini")
+        try Self.plant(
+            #"{"serverURL":"https://mini.getbb.app","handle":"mini","machineId":"m-mini-2","credential":"cred-test-mini"}"#,
+            service: service, account: "pairing"
+        )
+        let loaded = try store.loadNamingDisplaced()
+        #expect(loaded == LoadedPairing(pairing: try Self.pairing("mini", machineId: "m-mini-2"), displaced: [], maybeDisplaced: ["mini"]))
         #expect(Self.accounts(service) == ["mini"])
     }
 
