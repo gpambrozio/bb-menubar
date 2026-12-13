@@ -19,8 +19,8 @@ session (`ConnectSession`), the relay probe (`ConnectHealth`), the Keychain stor
 pairing per handle (`KeychainPairingStore`), `HTTPClient` with its redirect-refusing
 `URLSessionHTTPClient`, and `MessageError`/`errorText` come from
 [BBConnectKit](https://github.com/gpambrozio/BBConnectKit), a remote Swift package shared with bb
-shell, pinned in `BBIconPackage/Package.swift`. A fix to any of those goes to the kit (with its
-tests), then the pin moves; bb Icon keeps no copy. The kit is **private** for now, so resolving
+shell, pinned to an exact release (`exact: "0.2.0"`) in `BBIconPackage/Package.swift`. A fix to any of
+those goes to the kit (with its tests), a kit release is tagged, then the pin moves; bb Icon keeps no copy. The kit is **private** for now, so resolving
 the package (`swift build`, `swift test`, `npm run dist`) needs git credentials for github.com
 that can read it (`gh auth setup-git` does it). bb Icon keeps what is its own: one pairing per
 Mac on top of the kit's store (`OnePairingStore`), the design's wording where the kit names no

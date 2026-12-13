@@ -1,12 +1,13 @@
 {
-  "originHash" : "79394c1f03809bd15d0e8d421989f8455848714c3c5f127bbdc8b09eee1169ca",
+  "originHash" : "2bbb7210dcfd8de57e347f0c661fa16a8491d47531d7b1fc07167691a545355c",
   "pins" : [
     {
       "identity" : "bbconnectkit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/gpambrozio/BBConnectKit",
       "state" : {
-        "revision" : "24b84e5c551f2a5ed9b45a53e91c9d5e06c0a103"
+        "revision" : "e047680642647761c67a4dfecdb8f5de925c7a74",
+        "version" : "0.2.0"
       }
     },
     {
