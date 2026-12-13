@@ -82,6 +82,27 @@ struct PairingControllerTests {
         #expect(h.paired == nil)
     }
 
+    /// 0.2.5's pairing, after a downgrade, won over a later one, which the
+    /// load removed: the user is told once to remove its device.
+    @Test("a load that removed a pairing leaves its replacement notice, once")
+    func loadNamesDisplacedPairing() async throws {
+        let studio = try Self.pairing("studio")
+        let h = await Harness(stored: studio)
+        h.keychain.displaceOnNextLoad(["mini"])
+        #expect(await h.controller.load() == studio)
+        #expect(h.controller.takeLoadNotice() == PairingController.replacedStillListed(handle: "mini"))
+        #expect(h.controller.takeLoadNotice() == nil)
+        #expect(await h.controller.load() == studio)
+        #expect(h.controller.takeLoadNotice() == nil)
+    }
+
+    @Test("a load that removed nothing leaves no notice")
+    func loadWithoutDisplacedLeavesNoNotice() async throws {
+        let h = await Harness(stored: try Self.pairing("studio"))
+        await h.controller.load()
+        #expect(h.controller.takeLoadNotice() == nil)
+    }
+
     // MARK: - Pair
 
     @Test("a redeemed code is stored and used")

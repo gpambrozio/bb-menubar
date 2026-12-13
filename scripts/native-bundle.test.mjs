@@ -16,6 +16,7 @@ import {
   TRAY_ICON_FILES,
   buildBundle,
   copyLicenses,
+  scratchDirectory,
   infoPlist,
   licensePath,
   licenseSource,
@@ -189,8 +190,32 @@ describe("the licences of the packages linked in", () => {
 
   it("go into Contents/Resources/Licenses, one per package", () => {
     expect(licensePath("/x/BBIcon.app", "BBConnectKit")).toBe("/x/BBIcon.app/Contents/Resources/Licenses/BBConnectKit.txt");
-    expect(licenseSource("/r", "BBConnectKit")).toBe(`/r/${PACKAGE_DIR}/.build/checkouts/BBConnectKit/LICENSE`);
+    expect(licenseSource("/s", "BBConnectKit")).toBe("/s/checkouts/BBConnectKit/LICENSE");
   });
+
+  it("come from the checkouts of the directory the build uses", () => {
+    // swift build honours SWIFTPM_BUILD_DIR, resolving a relative one against
+    // the directory it runs in (the repository root), so the licence lookup
+    // does the same; otherwise it reads the package's own .build.
+    expect(scratchDirectory("/r", {})).toBe(`/r/${PACKAGE_DIR}/.build`);
+    expect(scratchDirectory("/r", { SWIFTPM_BUILD_DIR: "/elsewhere/build" })).toBe("/elsewhere/build");
+    expect(scratchDirectory("/r", { SWIFTPM_BUILD_DIR: "out/build" })).toBe("/r/out/build");
+  });
+
+  it("are found when SWIFTPM_BUILD_DIR moves the build elsewhere", () =>
+    withDir(async (dir) => {
+      const root = path.join(dir, "repo");
+      const scratch = scratchDirectory(root, { SWIFTPM_BUILD_DIR: path.join(dir, "external") });
+      const app = path.join(root, "release", "BBIcon.app");
+      for (const name of LINKED_PACKAGES) {
+        await mkdir(path.dirname(licenseSource(scratch, name)), { recursive: true });
+        await writeFile(licenseSource(scratch, name), MIT);
+      }
+      await copyLicenses(scratch, app);
+      for (const name of LINKED_PACKAGES) {
+        await expect(readFile(licensePath(app, name), "utf8")).resolves.toBe(MIT);
+      }
+    }));
 
   it("are every package a shipped target links, and no other", async () => {
     // A package added to BBIconCore or BBIcon ships inside the app, so its
@@ -204,11 +229,12 @@ describe("the licences of the packages linked in", () => {
   it("are copied from SwiftPM's checkouts and checked", () =>
     withDir(async (root) => {
       const app = path.join(root, "release", "BBIcon.app");
+      const scratch = scratchDirectory(root, {});
       for (const name of LINKED_PACKAGES) {
-        await mkdir(path.dirname(licenseSource(root, name)), { recursive: true });
-        await writeFile(licenseSource(root, name), MIT);
+        await mkdir(path.dirname(licenseSource(scratch, name)), { recursive: true });
+        await writeFile(licenseSource(scratch, name), MIT);
       }
-      await copyLicenses(root, app);
+      await copyLicenses(scratch, app);
       for (const name of LINKED_PACKAGES) {
         await expect(readFile(licensePath(app, name), "utf8")).resolves.toBe(MIT);
       }
@@ -232,7 +258,7 @@ describe("the licences of the packages linked in", () => {
     // `sign` runs on what `buildBundle` returns, so a licence copied here is
     // inside the signature.
     const source = buildBundle.toString();
-    expect(source).toContain("await copyLicenses(root, app);");
+    expect(source).toContain("await copyLicenses(scratchDirectory(root), app);");
     expect(source.indexOf("copyLicenses(")).toBeLessThan(source.indexOf("return app;"));
   });
 
@@ -240,7 +266,7 @@ describe("the licences of the packages linked in", () => {
     // Only after `swift build` or `swift package resolve`: a fresh clone has
     // no checkouts, and resolving needs access to the private kit.
     for (const name of LINKED_PACKAGES) {
-      const source = licenseSource(ROOT, name);
+      const source = licenseSource(scratchDirectory(ROOT, {}), name);
       const present = await access(source).then(() => true, () => false);
       if (present) expect(await readFile(source, "utf8")).toContain(LICENSE_NOTICE);
     }

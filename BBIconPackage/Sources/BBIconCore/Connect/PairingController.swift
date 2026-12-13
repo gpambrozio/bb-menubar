@@ -94,6 +94,8 @@ public final class PairingController {
     private var savesInFlight = 0
     /// Set while a Forget runs; a second one meanwhile does nothing.
     private var forgetting = false
+    /// The replacement notice for pairings a load removed, until taken.
+    private var loadNotice: String?
     /// Pairs and Forgets under way, and who is waiting for none to be.
     private var operations = 0
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
@@ -129,21 +131,35 @@ public final class PairingController {
     /// so a pairing window opened before it was known can say so; nil when
     /// there is none, the read failed (named in the `.pairing` row), or the
     /// user paired or forgot before it answered, which wins.
+    ///
+    /// Pairings the load removed to keep one (0.2.5's, after a downgrade,
+    /// wins over a later version's) leave the replacement notice for each,
+    /// for `takeLoadNotice()`, even when the load itself is stale: they are
+    /// gone either way, and still devices at getbb.app.
     @discardableResult
     public func load() async -> Pairing? {
         let asked = generation
         let pairingStore = self.pairingStore
-        let result = await executor.run { try pairingStore.load() }
+        let result = await executor.run { try pairingStore.loadNamingDisplaced() }
+        if case .success(let loaded) = result, !loaded.displaced.isEmpty {
+            loadNotice = loaded.displaced.map(Self.replacedStillListed(handle:)).joined(separator: "\n\n")
+        }
         guard asked == generation else { return nil }
         switch result {
         case .success(let loaded):
             threadStore.setError(.pairing, nil)
-            use(loaded)
-            return loaded
+            use(loaded.pairing)
+            return loaded.pairing
         case .failure(let error):
             threadStore.setError(.pairing, ConnectWording.text(for: error))
             return nil
         }
+    }
+
+    /// The notice a load left, once: it is cleared as it is taken.
+    public func takeLoadNotice() -> String? {
+        defer { loadNotice = nil }
+        return loadNotice
     }
 
     public static let codeSpent = "The code has been used; make a new one to try again."

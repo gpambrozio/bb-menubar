@@ -296,11 +296,20 @@ final class AppCoordinator {
     }
 
     /// Reads the stored pairing at launch. A pairing window opened before it
-    /// answered is told, so it does not offer to pair again.
+    /// answered is told, so it does not offer to pair again. Pairings the load
+    /// removed are named once, with the dashboard to remove them at.
     private func loadPairing() {
         Task { [weak self] in
-            guard let loaded = await self?.pairing.load() else { return }
-            self?.pairingWindow.alreadyPaired(handle: loaded.handle)
+            guard let self else { return }
+            let loaded = await pairing.load()
+            if let notice = pairing.takeLoadNotice() {
+                report(
+                    title: "bb Icon — pairing replaced", detail: notice,
+                    action: AlertAction(title: "Open getbb.app/dashboard") { Self.openDashboard() }
+                )
+            }
+            guard let loaded else { return }
+            pairingWindow.alreadyPaired(handle: loaded.handle)
         }
     }
 

@@ -61,14 +61,28 @@ export const LINKED_PACKAGES = ["BBConnectKit"];
 export const LICENSE_NOTICE = "Permission is hereby granted, free of charge";
 
 /**
- * Where SwiftPM checks out a linked package: `.build/checkouts/<name>`, the
- * name being the last component of its URL.
+ * The directory `swift build` keeps its work in, checkouts included: the one
+ * `SWIFTPM_BUILD_DIR` names (relative to `root`, where the build runs), else
+ * the package's own `.build`. The build and the licence lookup both use it,
+ * so they cannot read two different checkouts.
  *
  * @param {string} root
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function scratchDirectory(root, env = process.env) {
+  const configured = env.SWIFTPM_BUILD_DIR;
+  return configured ? path.resolve(root, configured) : path.join(root, PACKAGE_DIR, ".build");
+}
+
+/**
+ * Where SwiftPM checks out a linked package: `<scratch>/checkouts/<name>`,
+ * the name being the last component of its URL.
+ *
+ * @param {string} scratch
  * @param {string} name
  */
-export function licenseSource(root, name) {
-  return path.join(root, PACKAGE_DIR, ".build", "checkouts", name, "LICENSE");
+export function licenseSource(scratch, name) {
+  return path.join(scratch, "checkouts", name, "LICENSE");
 }
 
 /**
@@ -101,20 +115,20 @@ export async function verifyLicenses(app) {
 }
 
 /**
- * Copies every linked package's licence from SwiftPM's checkout into the
- * bundle, then checks them.
+ * Copies every linked package's licence from SwiftPM's checkout, under
+ * `scratch` (see `scratchDirectory`), into the bundle, then checks them.
  *
- * @param {string} root
+ * @param {string} scratch
  * @param {string} app
  */
-export async function copyLicenses(root, app) {
+export async function copyLicenses(scratch, app) {
   for (const name of LINKED_PACKAGES) {
     const to = licensePath(app, name);
     await mkdir(path.dirname(to), { recursive: true });
     try {
-      await copyFile(licenseSource(root, name), to);
+      await copyFile(licenseSource(scratch, name), to);
     } catch (error) {
-      throw new Error(`Copying ${name}'s licence from ${licenseSource(root, name)} failed: ${error}`);
+      throw new Error(`Copying ${name}'s licence from ${licenseSource(scratch, name)} failed: ${error}`);
     }
   }
   await verifyLicenses(app);
@@ -360,7 +374,7 @@ export async function buildBundle({ root, version }) {
   // The resource bundle SwiftPM emits for the app target, carrying the tray icons.
   await runOrThrow("cp", ["-R", path.join(binDir, RESOURCE_BUNDLE), path.dirname(resourceBundlePath(app))], "Copying resources");
   await verifyTrayIcons(app);
-  await copyLicenses(root, app);
+  await copyLicenses(scratchDirectory(root), app);
   await writeFile(path.join(app, "Contents", "Info.plist"), infoPlist({ version }));
   await writeFile(path.join(app, "Contents", "PkgInfo"), "APPL????");
   await buildIcns(root, resources);

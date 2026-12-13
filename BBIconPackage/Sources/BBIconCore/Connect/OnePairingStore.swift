@@ -11,25 +11,55 @@ public protocol SinglePairingStore: Sendable {
     /// Removes the stored pairing. Removing one that is not there is not an
     /// error.
     func delete() throws
+    /// `load()`, and the handles of the pairings it removed to keep one: each
+    /// is still a device at getbb.app. Defaults to `load()` removing none.
+    func loadNamingDisplaced() throws -> LoadedPairing
+}
+
+public extension SinglePairingStore {
+    func loadNamingDisplaced() throws -> LoadedPairing {
+        LoadedPairing(pairing: try load(), displaced: [])
+    }
+}
+
+/// What a load found, and what it removed.
+public struct LoadedPairing: Equatable, Sendable {
+    public let pairing: Pairing?
+    /// The handle of every item the load removed to keep one pairing.
+    public let displaced: [String]
+
+    public init(pairing: Pairing?, displaced: [String]) {
+        self.pairing = pairing
+        self.displaced = displaced
+    }
 }
 
 /// What is stored is not one pairing this version can use. Only ever met at
 /// load, when there is no pairing in memory and the menu offers **Connect to
 /// a remote bb…** rather than Forget; pairing again removes every item.
 public enum SinglePairingStoreError: MessageError, Equatable, Sendable {
+    private static func list(readable: [String], unreadable: [String]) -> String {
+        let named = readable.joined(separator: ", ")
+        guard !unreadable.isEmpty else { return named }
+        let unread = "unreadable: " + unreadable.joined(separator: ", ")
+        return named.isEmpty ? unread : named + "; " + unread
+    }
+
     /// An item is stored but is not a pairing this version can read.
     case unreadable
-    /// More than one pairing is stored, by handle, and nothing says which
-    /// was chosen last. bb Icon's own save never leaves two; moving 0.2.5's
-    /// item that was cut off before the others were removed can.
-    case several([String])
+    /// More than one item is stored, at least one of them a pairing, and
+    /// nothing says which was chosen last: by handle, the readable ones and
+    /// the unreadable ones. bb Icon's own save never leaves two. Moving
+    /// 0.2.5's item, cut off before the others were removed, can; so can
+    /// 0.2.5's item that has since been damaged, beside a later version's.
+    case several(readable: [String], unreadable: [String])
 
     public var message: String {
         switch self {
         case .unreadable:
             "bb Icon's bb Connect pairing in the Keychain cannot be read. Connect to a remote bb again to replace it."
-        case .several(let handles):
-            "bb Icon has more than one bb Connect pairing in the Keychain (\(handles.joined(separator: ", "))) "
+        case .several(let readable, let unreadable):
+            "bb Icon has more than one bb Connect pairing in the Keychain (\(Self.list(readable: readable, unreadable: unreadable))) "
                 + "and cannot tell which to watch. Connect to a remote bb again to replace them."
         }
     }
@@ -73,21 +103,35 @@ public struct OnePairingStore: SinglePairingStore {
         }
     }
 
-    /// The pairing there is. The old item's pairing, when there is one,
-    /// is it, and every other item is removed. Otherwise more than one
-    /// pairing is named rather than chosen between: dialling the wrong server
-    /// is worse than asking to pair again. An unreadable item is named only
-    /// when there is no pairing to use.
     public func load() throws -> Pairing? {
+        try loadNamingDisplaced().pairing
+    }
+
+    /// The pairing there is. The old item's pairing, when there is one,
+    /// is it, and every other item is removed and named as displaced.
+    /// Otherwise a pairing beside any other item, readable or not, is named
+    /// rather than chosen between, and both are kept: dialling the wrong
+    /// server is worse than asking to pair again. An unreadable item alone is
+    /// named as unreadable.
+    public func loadNamingDisplaced() throws -> LoadedPairing {
         if let moved = try moveOldItem() {
-            try removeAll(except: moved.handle)
-            return moved
+            let displaced = try store.handles().filter { $0 != moved.handle }
+            for handle in displaced {
+                try store.delete(handle: handle)
+            }
+            return LoadedPairing(pairing: moved, displaced: displaced)
         }
         let stored = try store.loadAll()
-        if stored.pairings.count > 1 { throw SinglePairingStoreError.several(stored.pairings.map(\.handle)) }
-        if let pairing = stored.pairings.first { return pairing }
+        if let pairing = stored.pairings.first {
+            guard stored.pairings.count == 1, stored.unreadableHandles.isEmpty else {
+                throw SinglePairingStoreError.several(
+                    readable: stored.pairings.map(\.handle), unreadable: stored.unreadableHandles
+                )
+            }
+            return LoadedPairing(pairing: pairing, displaced: [])
+        }
         if !stored.unreadableHandles.isEmpty { throw SinglePairingStoreError.unreadable }
-        return nil
+        return LoadedPairing(pairing: nil, displaced: [])
     }
 
     /// Removes every other item, readable or not, then stores `pairing`.
