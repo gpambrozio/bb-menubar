@@ -131,16 +131,55 @@ struct OnePairingStoreTests {
     func movesOldItemFirst() throws {
         let kit = FakeHandlePairingStore()
         let moved = try Self.pairing("mini")
-        let store = OnePairingStore(store: kit) { try kit.save(moved) }
+        let store = OnePairingStore(store: kit) {
+            try kit.save(moved)
+            return moved
+        }
         #expect(try store.load() == moved)
         let failing = OnePairingStore(store: kit) { throw FakeHandlePairingStore.Failure(message: "locked") }
         #expect(throws: FakeHandlePairingStore.Failure(message: "locked")) { try failing.load() }
+    }
+
+    @Test("the old item's pairing wins, and every other item is removed")
+    func movedOldItemWins() throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini")], unreadable: ["x"])
+        let studio = try Self.pairing("studio")
+        let store = OnePairingStore(store: kit) {
+            try kit.save(studio)
+            return studio
+        }
+        #expect(try store.load() == studio)
+        #expect(kit.contents == StoredPairings(pairings: [studio]))
+    }
+
+    /// A move cut off after it saved, before the others were removed, leaves
+    /// two pairings and no old item: neither is dialled.
+    @Test("two pairings and no old item are named, not chosen between")
+    func severalPairingsAreNamed() throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini"), try Self.pairing("studio")], unreadable: ["x"])
+        #expect(throws: SinglePairingStoreError.several(["mini", "studio"])) { try OnePairingStore(store: kit).load() }
+        // Pairing again leaves one.
+        try OnePairingStore(store: kit).save(try Self.pairing("studio"))
+        #expect(try OnePairingStore(store: kit).load() == Self.pairing("studio"))
+    }
+
+    @Test("a save and a delete read no item's secret")
+    func cleanupReadsNoSecret() throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini")], unreadable: ["x"])
+        kit.failRead("denied")
+        try OnePairingStore(store: kit).save(try Self.pairing("studio"))
+        #expect(kit.contents == StoredPairings(pairings: [try Self.pairing("studio")]))
+        try OnePairingStore(store: kit).delete()
+        #expect(kit.contents == StoredPairings())
     }
 
     @Test("an unreadable item points to pairing again, not to Forget")
     func unreadableMessage() {
         #expect(SinglePairingStoreError.unreadable.message
             == "bb Icon's bb Connect pairing in the Keychain cannot be read. Connect to a remote bb again to replace it.")
+        #expect(SinglePairingStoreError.several(["mini", "studio"]).message
+            == "bb Icon has more than one bb Connect pairing in the Keychain (mini, studio) and cannot tell which to watch. "
+            + "Connect to a remote bb again to replace them.")
     }
 
     // MARK: - The Keychain, and bb Icon 0.2.5's item
@@ -170,6 +209,45 @@ struct OnePairingStoreTests {
         let store = OnePairingStore.keychain(service: service)
         #expect(try store.load() == Self.pairing("pairing"))
         #expect(try store.load() == Self.pairing("pairing"))
+    }
+
+    /// 0.2.6 pairs with mini; a downgrade to 0.2.5, which sees only its
+    /// fixed account, pairs with studio; the upgrade must watch studio.
+    @Test("after a downgrade and an upgrade, the pairing 0.2.5 saved last is the one kept")
+    func keychainDowngradeThenUpgrade() throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        let store = OnePairingStore.keychain(service: service)
+        try store.save(try Self.pairing("mini"))
+        try Self.plant(
+            #"{"serverURL":"https://studio.getbb.app","handle":"studio","machineId":"m-studio","credential":"cred-test-studio"}"#,
+            service: service, account: "pairing"
+        )
+        #expect(try store.load() == Self.pairing("studio"))
+        #expect(Self.accounts(service) == ["studio"])
+        #expect(try store.load() == Self.pairing("studio"))
+    }
+
+    /// A server named `pairing` is stored under the old fixed account. Damage
+    /// to its item must reach the same recovery row as any other's, not be
+    /// taken for 0.2.5's item and deleted.
+    @Test("a damaged item of a server named like the old account is named, not dropped")
+    func keychainDamagedPairingNamedLikeTheOldAccount() throws {
+        let service = Self.testService()
+        defer { Self.clean(service) }
+        let store = OnePairingStore.keychain(service: service)
+        try store.save(try Self.pairing("pairing"))
+        let damage: [String: Any] = [kSecValueData as String: Data(#"{"credential":"cred-test-garbled""#.utf8)]
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "pairing",
+        ]
+        try #require(SecItemUpdate(item as CFDictionary, damage as CFDictionary) == errSecSuccess)
+        #expect(throws: SinglePairingStoreError.unreadable) { try store.load() }
+        #expect(Self.accounts(service) == ["pairing"])
+        try store.save(try Self.pairing("studio"))
+        #expect(Self.accounts(service) == ["studio"])
     }
 
     @Test("a save leaves one item, under the new pairing's handle")

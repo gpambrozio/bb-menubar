@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,14 +8,21 @@ import {
   BUNDLE_ID,
   BUNDLE_NAME,
   DISPLAY_NAME,
+  LICENSE_NOTICE,
+  LINKED_PACKAGES,
   MIN_MACOS,
   PACKAGE_DIR,
   RESOURCE_BUNDLE,
   TRAY_ICON_FILES,
+  buildBundle,
+  copyLicenses,
   infoPlist,
+  licensePath,
+  licenseSource,
   parseArgs,
   resourceBundlePath,
   swiftBuildArgs,
+  verifyLicenses,
   verifyTrayIcons,
 } from "./native-bundle.mjs";
 
@@ -165,6 +172,79 @@ describe("verifyTrayIcons", () => {
       await writeIcons(path.join(app, RESOURCE_BUNDLE, "Contents", "Resources", "TrayIcons"), TRAY_ICON_FILES);
       await expect(verifyTrayIcons(app)).rejects.toThrow(/no tray icons/);
     }));
+});
+
+describe("the licences of the packages linked in", () => {
+  /** @param {(dir: string) => Promise<void>} body */
+  async function withDir(body) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "bb-icon-licenses-"));
+    try {
+      await body(dir);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  const MIT = `MIT License\n\nCopyright (c) 2026 Someone\n\n${LICENSE_NOTICE} (the rest)\n`;
+
+  it("go into Contents/Resources/Licenses, one per package", () => {
+    expect(licensePath("/x/BBIcon.app", "BBConnectKit")).toBe("/x/BBIcon.app/Contents/Resources/Licenses/BBConnectKit.txt");
+    expect(licenseSource("/r", "BBConnectKit")).toBe(`/r/${PACKAGE_DIR}/.build/checkouts/BBConnectKit/LICENSE`);
+  });
+
+  it("are every package a shipped target links, and no other", async () => {
+    // A package added to BBIconCore or BBIcon ships inside the app, so its
+    // notice must too. The test target's (swift-clocks) does not ship.
+    const manifest = await readFile(MANIFEST_PATH, "utf8");
+    const shipped = manifest.slice(manifest.indexOf("targets: ["), manifest.indexOf(".testTarget("));
+    const linked = new Set([...shipped.matchAll(/package:\s*"([^"]+)"/g)].map((match) => match[1]));
+    expect([...linked].sort()).toEqual([...LINKED_PACKAGES].sort());
+  });
+
+  it("are copied from SwiftPM's checkouts and checked", () =>
+    withDir(async (root) => {
+      const app = path.join(root, "release", "BBIcon.app");
+      for (const name of LINKED_PACKAGES) {
+        await mkdir(path.dirname(licenseSource(root, name)), { recursive: true });
+        await writeFile(licenseSource(root, name), MIT);
+      }
+      await copyLicenses(root, app);
+      for (const name of LINKED_PACKAGES) {
+        await expect(readFile(licensePath(app, name), "utf8")).resolves.toBe(MIT);
+      }
+    }));
+
+  it("names a package whose checkout has no licence", () =>
+    withDir(async (root) => {
+      await expect(copyLicenses(root, path.join(root, "BBIcon.app"))).rejects.toThrow(/BBConnectKit's licence/);
+    }));
+
+  it("names a licence missing from the bundle, or one without the MIT notice", () =>
+    withDir(async (root) => {
+      const app = path.join(root, "BBIcon.app");
+      await expect(verifyLicenses(app)).rejects.toThrow(/BBConnectKit's licence is missing/);
+      await mkdir(path.dirname(licensePath(app, "BBConnectKit")), { recursive: true });
+      await writeFile(licensePath(app, "BBConnectKit"), "All rights reserved.");
+      await expect(verifyLicenses(app)).rejects.toThrow(/does not carry the MIT permission notice/);
+    }));
+
+  it("are copied in while the bundle is assembled, before it can be signed", () => {
+    // `sign` runs on what `buildBundle` returns, so a licence copied here is
+    // inside the signature.
+    const source = buildBundle.toString();
+    expect(source).toContain("await copyLicenses(root, app);");
+    expect(source.indexOf("copyLicenses(")).toBeLessThan(source.indexOf("return app;"));
+  });
+
+  it("match the pinned checkout, when it has been resolved", async () => {
+    // Only after `swift build` or `swift package resolve`: a fresh clone has
+    // no checkouts, and resolving needs access to the private kit.
+    for (const name of LINKED_PACKAGES) {
+      const source = licenseSource(ROOT, name);
+      const present = await access(source).then(() => true, () => false);
+      if (present) expect(await readFile(source, "utf8")).toContain(LICENSE_NOTICE);
+    }
+  });
 });
 
 describe("parseArgs", () => {

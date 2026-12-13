@@ -58,7 +58,7 @@ agent can see gets tested at all.
 | `BBIconCore/Server/BBAPI.swift` | The paged snapshot fetch, the open-thread POST, and `BBAPIError`. |
 | `BBIconCore/Server/WebSocketTransport.swift`, `URLSessionWebSocketTransport.swift` | One WebSocket connection, injected. Ported. Its delegate refuses redirects on the upgrade, it keeps no cookies (so a `Cookie` header goes out as set), a refused upgrade is named by its HTTP status, and a loopback upgrade goes through no proxy. |
 | `BBIconCore/Server/RealtimeSession.swift` | `/ws`: an optional per-dial preparation (a remote bb's session cookie), subscribe, invalidate, debounce, re-fetch (at most once a second), a ping every 30 s and a 45 s silence timeout that drops a socket gone quiet, reconnect, and scrubbing every dial header value out of failure text. |
-| `BBIconCore/Connect/OnePairingStore.swift` | `SinglePairingStore`, the one pairing per Mac, and `OnePairingStore`, which keeps it on top of the kit's `KeychainPairingStore` (service `br.eng.gustavo.bb-menubar.connect`, account the handle): a save removes every other item first, an unreadable item is named, and 0.2.5's fixed-account item is moved before each load. |
+| `BBIconCore/Connect/OnePairingStore.swift` | `SinglePairingStore`, the one pairing per Mac, and `OnePairingStore`, which keeps it on top of the kit's `KeychainPairingStore` (service `br.eng.gustavo.bb-menubar.connect`, account the handle): a save removes every other item first, listing them by account alone so no secret is read (`PairingStore.handles()`); 0.2.5's fixed-account item is moved before each load, and its pairing wins over every other item (0.2.5 saved it after any later version's, across a downgrade); two pairings without it are named (`.several`), never chosen between; an unreadable item, a damaged one under the account `pairing` included, is named. |
 | `BBIconCore/Connect/ConnectWording.swift` | The design's words for the kit's failures that name bb Icon (an unreadable redeem answer, a revoked pairing, a failed desktop session, an unreadable probe answer); every other message is the kit's. |
 | `BBIconCore/Connect/PairingController.swift` | The pairing's life: the launch-time load, pair, Forget — their order, the `.pairing` row, the races between them (a stale load, a Forget during a save), the getbb.app/dashboard pointer for any pairing that is dropped, and whether one is under way. Keychain calls go through an injected executor, off the main thread. |
 | `BBIconCore/Store/ThreadStore.swift` | The latest snapshot, connection state, the remote server's name and the paired handle, and the error rows (`ErrorSource`; `.pairing` is a Keychain failure, owned by `PairingController`). |
@@ -249,7 +249,12 @@ and renders the `.icns` from `assets/generated/icon.png`. The resource bundle ho
 tray icons goes into `Contents/Resources`, where `ResourceBundleLocator` looks first, and the
 script checks every icon is there before signing: nothing uses `Bundle.module`, because
 swift-6.1's generated accessor looks only beside the `.app` and at the absolute build path,
-then calls `fatalError`, so a moved app would trap before its menu bar item existed. With no `--identity` (and no
+then calls `fatalError`, so a moved app would trap before its menu bar item existed. The
+licence of every package linked into the app (`LINKED_PACKAGES`: BBConnectKit, MIT) is copied
+from SwiftPM's checkout into `Contents/Resources/Licenses/` and checked before signing, because
+the MIT notice must ship with every copy; the test holds that list to the packages
+`Package.swift`'s shipped targets use, so a new dependency of `BBIconCore` or `BBIcon` needs
+its licence added there. With no `--identity` (and no
 `CODESIGN_IDENTITY`) it stops there, unsigned. With one it signs, and then notarizes unless
 `--skip-notarize` is passed. The dmg and Homebrew cask are deferred; copy Paseo Icon's
 pipeline when they are wanted.

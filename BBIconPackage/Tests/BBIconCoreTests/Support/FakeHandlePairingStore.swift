@@ -3,8 +3,9 @@ import Foundation
 
 /// An in-memory BBConnectKit `PairingStore` — one pairing per handle, plus
 /// unreadable items by handle — that records deletes and can be told to fail
-/// a delete, for testing `OnePairingStore` on top of it without the
-/// Keychain.
+/// a delete, or to refuse reading any item's secret (as the Keychain may for
+/// an item another build saved), for testing `OnePairingStore` on top of it
+/// without the Keychain.
 final class FakeHandlePairingStore: PairingStore, @unchecked Sendable {
     struct Failure: MessageError, Equatable {
         let message: String
@@ -14,6 +15,7 @@ final class FakeHandlePairingStore: PairingStore, @unchecked Sendable {
     private var stored: [String: Pairing] = [:]
     private var unreadable: Set<String> = []
     private var deleteFailure: Failure?
+    private var readFailure: Failure?
     private var deleted: [String] = []
 
     init(_ pairings: [Pairing] = [], unreadable: [String] = []) {
@@ -22,14 +24,25 @@ final class FakeHandlePairingStore: PairingStore, @unchecked Sendable {
     }
 
     var deletedHandles: [String] { lock.withLock { deleted } }
-    var contents: StoredPairings { (try? loadAll()) ?? StoredPairings() }
-
-    func failDelete(_ message: String?) { lock.withLock { deleteFailure = message.map(Failure.init) } }
-
-    func loadAll() throws -> StoredPairings {
+    /// What is stored, whether or not reading is refused.
+    var contents: StoredPairings {
         lock.withLock {
             StoredPairings(pairings: stored.values.sorted { $0.handle < $1.handle }, unreadableHandles: unreadable.sorted())
         }
+    }
+
+    func failDelete(_ message: String?) { lock.withLock { deleteFailure = message.map(Failure.init) } }
+    func failRead(_ message: String?) { lock.withLock { readFailure = message.map(Failure.init) } }
+
+    func loadAll() throws -> StoredPairings {
+        if let failure = lock.withLock({ readFailure }) { throw failure }
+        return contents
+    }
+
+    /// Accounts alone, as the Keychain lists them: never refused by
+    /// `failRead`.
+    func handles() throws -> [String] {
+        lock.withLock { (Array(stored.keys) + unreadable).sorted() }
     }
 
     func save(_ pairing: Pairing) throws {

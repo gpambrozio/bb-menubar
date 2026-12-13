@@ -14,7 +14,7 @@
 
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -46,6 +46,78 @@ export const RESOURCE_BUNDLE = `${PACKAGE_DIR}_${BUNDLE_NAME}.bundle`;
  */
 export function resourceBundlePath(app) {
   return path.join(app, "Contents", "Resources", RESOURCE_BUNDLE);
+}
+
+/**
+ * The packages linked into the app, whose MIT licence asks for its notice in
+ * every copy. Each one's `LICENSE`, from SwiftPM's checkout, ships as
+ * `Contents/Resources/Licenses/<name>.txt`. swift-clocks is a test
+ * dependency and is not linked. The test holds this list to the packages
+ * Package.swift's non-test targets use.
+ */
+export const LINKED_PACKAGES = ["BBConnectKit"];
+
+/** The notice every one of `LINKED_PACKAGES`' licences carries (MIT's). */
+export const LICENSE_NOTICE = "Permission is hereby granted, free of charge";
+
+/**
+ * Where SwiftPM checks out a linked package: `.build/checkouts/<name>`, the
+ * name being the last component of its URL.
+ *
+ * @param {string} root
+ * @param {string} name
+ */
+export function licenseSource(root, name) {
+  return path.join(root, PACKAGE_DIR, ".build", "checkouts", name, "LICENSE");
+}
+
+/**
+ * @param {string} app
+ * @param {string} name
+ */
+export function licensePath(app, name) {
+  return path.join(app, "Contents", "Resources", "Licenses", `${name}.txt`);
+}
+
+/**
+ * Checks every linked package's licence is in the bundle and is the notice
+ * expected, naming the first that is not.
+ *
+ * @param {string} app
+ */
+export async function verifyLicenses(app) {
+  for (const name of LINKED_PACKAGES) {
+    const where = licensePath(app, name);
+    let text;
+    try {
+      text = await readFile(where, "utf8");
+    } catch {
+      throw new Error(`${name}'s licence is missing from the bundle (${where}).`);
+    }
+    if (!text.includes(LICENSE_NOTICE)) {
+      throw new Error(`${name}'s licence at ${where} does not carry the MIT permission notice.`);
+    }
+  }
+}
+
+/**
+ * Copies every linked package's licence from SwiftPM's checkout into the
+ * bundle, then checks them.
+ *
+ * @param {string} root
+ * @param {string} app
+ */
+export async function copyLicenses(root, app) {
+  for (const name of LINKED_PACKAGES) {
+    const to = licensePath(app, name);
+    await mkdir(path.dirname(to), { recursive: true });
+    try {
+      await copyFile(licenseSource(root, name), to);
+    } catch (error) {
+      throw new Error(`Copying ${name}'s licence from ${licenseSource(root, name)} failed: ${error}`);
+    }
+  }
+  await verifyLicenses(app);
 }
 
 /** Every tray icon file the app refuses to start without: 1x and 2x per glyph. */
@@ -262,7 +334,8 @@ async function buildIcns(root, resourcesDir) {
  * Builds, then assembles the bundle from the release build. The tray PNGs come
  * from the Swift package's own resource bundle, which `swift build` produces
  * beside the executable; it goes into `Contents/Resources` (see
- * `resourceBundlePath`), and is checked there before anything is signed.
+ * `resourceBundlePath`), and is checked there before anything is signed. So
+ * are the licences of the packages linked in (`copyLicenses`).
  *
  * @param {{ root: string, version: string }} options
  */
@@ -287,6 +360,7 @@ export async function buildBundle({ root, version }) {
   // The resource bundle SwiftPM emits for the app target, carrying the tray icons.
   await runOrThrow("cp", ["-R", path.join(binDir, RESOURCE_BUNDLE), path.dirname(resourceBundlePath(app))], "Copying resources");
   await verifyTrayIcons(app);
+  await copyLicenses(root, app);
   await writeFile(path.join(app, "Contents", "Info.plist"), infoPlist({ version }));
   await writeFile(path.join(app, "Contents", "PkgInfo"), "APPL????");
   await buildIcns(root, resources);
