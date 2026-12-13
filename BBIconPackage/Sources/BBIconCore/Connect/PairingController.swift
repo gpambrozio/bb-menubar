@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 
 /// Where the pairing store's calls run. The Keychain can block — reading the
@@ -55,7 +56,7 @@ public struct ForgetReport: Equatable, Sendable {
 
 /// The pairing's life: loading it at launch, pairing from a code, and
 /// forgetting it. Every step is a core call (`ConnectPairing`, the
-/// `PairingStore`); what this owns is their order, what each failure is
+/// `SinglePairingStore`); what this owns is their order, what each failure is
 /// called, and the races between them. The result goes to
 /// `ServerConnection.setPairing` and to the `.pairing` error row.
 ///
@@ -70,7 +71,7 @@ public struct ForgetReport: Equatable, Sendable {
 /// user is told to remove it at getbb.app/dashboard.
 @MainActor
 public final class PairingController {
-    private let pairingStore: any PairingStore
+    private let pairingStore: any SinglePairingStore
     private let http: any HTTPClient
     /// This Mac's user-visible name, asked at each pair and sent to getbb.app
     /// as the device's name; nil or blank sends none.
@@ -93,12 +94,14 @@ public final class PairingController {
     private var savesInFlight = 0
     /// Set while a Forget runs; a second one meanwhile does nothing.
     private var forgetting = false
+    /// The replacement notice for pairings a load removed, until taken.
+    private var loadNotice: String?
     /// Pairs and Forgets under way, and who is waiting for none to be.
     private var operations = 0
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(
-        store: any PairingStore,
+        store: any SinglePairingStore,
         http: any HTTPClient,
         deviceName: @escaping () -> String?,
         executor: any PairingStoreExecutor,
@@ -128,21 +131,36 @@ public final class PairingController {
     /// so a pairing window opened before it was known can say so; nil when
     /// there is none, the read failed (named in the `.pairing` row), or the
     /// user paired or forgot before it answered, which wins.
+    ///
+    /// Pairings the load removed to keep one (0.2.5's, after a downgrade,
+    /// wins over a later version's) leave the replacement notice for each,
+    /// for `takeLoadNotice()`, even when the load itself is stale: they are
+    /// gone either way, and still devices at getbb.app.
     @discardableResult
     public func load() async -> Pairing? {
         let asked = generation
         let pairingStore = self.pairingStore
-        let result = await executor.run { try pairingStore.load() }
+        let result = await executor.run { try pairingStore.loadNamingDisplaced() }
+        if case .success(let loaded) = result, !loaded.displaced.isEmpty || !loaded.maybeDisplaced.isEmpty {
+            loadNotice = (loaded.displaced.map(Self.replacedStillListed(handle:)) + loaded.maybeDisplaced.map(Self.replacedMaybeListed(handle:)))
+                .joined(separator: "\n\n")
+        }
         guard asked == generation else { return nil }
         switch result {
         case .success(let loaded):
             threadStore.setError(.pairing, nil)
-            use(loaded)
-            return loaded
+            use(loaded.pairing)
+            return loaded.pairing
         case .failure(let error):
-            threadStore.setError(.pairing, errorText(error))
+            threadStore.setError(.pairing, ConnectWording.text(for: error))
             return nil
         }
+    }
+
+    /// The notice a load left, once: it is cleared as it is taken.
+    public func takeLoadNotice() -> String? {
+        defer { loadNotice = nil }
+        return loadNotice
     }
 
     public static let codeSpent = "The code has been used; make a new one to try again."
@@ -163,6 +181,13 @@ public final class PairingController {
     public static func replacedStillListed(handle: String) -> String {
         "bb Icon no longer uses its earlier pairing with \(handle), but getbb.app still lists it as a device. "
             + "Remove it at getbb.app/dashboard to free its machine slot."
+    }
+
+    /// After a load saved over `handle`'s pairing without being able to read
+    /// it, its device is unknown: it may still be listed at getbb.app.
+    public static func replacedMaybeListed(handle: String) -> String {
+        "bb Icon replaced an earlier pairing with \(handle) that it could not read, so getbb.app may still list an earlier device for it. "
+            + "If it does, remove it at getbb.app/dashboard to free its machine slot."
     }
 
     /// The Forget confirmation's text: what Forget does, and what it cannot.
@@ -202,7 +227,7 @@ public final class PairingController {
                 code: ConnectPairing.parseInput(input), deviceName: deviceName(), http: http
             )
         } catch {
-            return .failed(errorText(error))
+            return .failed(ConnectWording.text(for: error))
         }
 
         let pairingStore = self.pairingStore
@@ -211,7 +236,7 @@ public final class PairingController {
         let saved = await executor.run { try pairingStore.save(redeemed) }
         savesInFlight -= 1
         if case .failure(let error) = saved {
-            let message = errorText(error)
+            let message = ConnectWording.text(for: error)
             threadStore.setError(.pairing, message)
             let failure = [message, Self.codeSpent, Self.unusedDevice].joined(separator: " ")
             // Only a Forget moves the generation while a pair is saving. Its
@@ -282,7 +307,7 @@ public final class PairingController {
             threadStore.setError(.pairing, nil)
             return nil
         case .failure(let error):
-            let message = errorText(error) + " " + Self.stillStored
+            let message = ConnectWording.text(for: error) + " " + Self.stillStored
             threadStore.setError(.pairing, message)
             return message
         }

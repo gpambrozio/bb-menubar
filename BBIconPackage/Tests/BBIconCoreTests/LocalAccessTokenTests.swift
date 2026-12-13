@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 import Testing
 @testable import BBIconCore

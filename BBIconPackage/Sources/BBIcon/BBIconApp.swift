@@ -1,4 +1,5 @@
 import AppKit
+import BBConnectKit
 import BBIconCore
 import SwiftUI
 

@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 
 /// Keeps the snapshot current from bb's `/ws` invalidations.

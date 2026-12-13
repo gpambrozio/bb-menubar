@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 import Testing
 @testable import BBIconCore
@@ -58,7 +59,8 @@ struct LoopbackProxyBypassTests {
     func httpBypassesProxy() async throws {
         let proxy = try LoopbackHTTPServer(status: 200, reason: "OK", body: "{}")
         defer { proxy.stop() }
-        let client = URLSessionHTTPClient(configuration: Self.proxied(through: try await proxy.start()))
+        let port = try await proxy.start()
+        let client = DirectLoopbackHTTPClient(baseConfiguration: { Self.proxied(through: port) })
         do {
             _ = try await client.send(try Self.request("http://127.1.2.3:\(Self.loopbackPort)/api/v1/projects"))
             Issue.record("nothing listens on 127.1.2.3, so only a proxy could have answered")
@@ -72,7 +74,8 @@ struct LoopbackProxyBypassTests {
     func httpKeepsProxyElsewhere() async throws {
         let proxy = try LoopbackHTTPServer(status: 200, reason: "OK", body: "{}")
         defer { proxy.stop() }
-        let client = URLSessionHTTPClient(configuration: Self.proxied(through: try await proxy.start()))
+        let port = try await proxy.start()
+        let client = DirectLoopbackHTTPClient(baseConfiguration: { Self.proxied(through: port) })
         var request = URLRequest(url: try #require(URL(string: "http://bb.invalid/api/connect/servers")))
         request.setValue("cred-test", forHTTPHeaderField: "x-bb-connect-machine")
         let (_, response) = try await client.send(request)

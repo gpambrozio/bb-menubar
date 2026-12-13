@@ -1,3 +1,4 @@
+import BBConnectKit
 import Clocks
 import Foundation
 import Testing
@@ -81,6 +82,40 @@ struct PairingControllerTests {
         #expect(h.paired == nil)
     }
 
+    /// 0.2.5's pairing, after a downgrade, won over a later one, which the
+    /// load removed: the user is told once to remove its device.
+    @Test("a load that removed a pairing leaves its replacement notice, once")
+    func loadNamesDisplacedPairing() async throws {
+        let studio = try Self.pairing("studio")
+        let h = await Harness(stored: studio)
+        h.keychain.displaceOnNextLoad(["mini"])
+        #expect(await h.controller.load() == studio)
+        #expect(h.controller.takeLoadNotice() == PairingController.replacedStillListed(handle: "mini"))
+        #expect(h.controller.takeLoadNotice() == nil)
+        #expect(await h.controller.load() == studio)
+        #expect(h.controller.takeLoadNotice() == nil)
+    }
+
+    @Test("a load that saved over an item it could not read says an earlier device may still be listed")
+    func loadNamesMaybeDisplacedPairing() async throws {
+        let mini = try Self.pairing("mini")
+        let h = await Harness(stored: mini)
+        h.keychain.displaceOnNextLoad([], maybe: ["mini"])
+        #expect(await h.controller.load() == mini)
+        #expect(h.controller.takeLoadNotice() == PairingController.replacedMaybeListed(handle: "mini"))
+        #expect(h.controller.takeLoadNotice() == nil)
+        #expect(PairingController.replacedMaybeListed(handle: "mini")
+            == "bb Icon replaced an earlier pairing with mini that it could not read, so getbb.app may still list an earlier device for it. "
+            + "If it does, remove it at getbb.app/dashboard to free its machine slot.")
+    }
+
+    @Test("a load that removed nothing leaves no notice")
+    func loadWithoutDisplacedLeavesNoNotice() async throws {
+        let h = await Harness(stored: try Self.pairing("studio"))
+        await h.controller.load()
+        #expect(h.controller.takeLoadNotice() == nil)
+    }
+
     // MARK: - Pair
 
     @Test("a redeemed code is stored and used")
@@ -138,6 +173,14 @@ struct PairingControllerTests {
         #expect(await h.controller.pair(input: "code-test") == .failed(ConnectPairingError.expired.message))
         #expect(h.keychain.saves == 0)
         #expect(h.paired == nil)
+    }
+
+    @Test("an answer that cannot be read is named in bb Icon's words, and stores nothing")
+    func unreadableAnswerIsWorded() async throws {
+        let h = await Harness()
+        await h.http.respond(Self.redeemPath, body: "not json")
+        #expect(await h.controller.pair(input: "code-test") == .failed(ConnectWording.text(for: ConnectPairingError.unreadableAnswer)))
+        #expect(h.keychain.saves == 0)
     }
 
     @Test("a pairing replaced by a new one is named for removal at the dashboard, and nothing is revoked")

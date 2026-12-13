@@ -120,6 +120,10 @@ npm install
 npm run dist
 ```
 
+The build fetches [BBConnectKit](https://github.com/gpambrozio/BBConnectKit), the Swift package
+that holds bb Icon's bb Connect code. It is a private repository for now, so building needs git
+credentials for github.com that can read it (for example, run `gh auth setup-git` once).
+
 That generates the icons, builds the Swift package in release mode, and writes
 an unsigned `release/native/BBIcon.app`. Drag it into `/Applications` and open
 it. A build made on the Mac that runs it opens directly. Copied to another Mac
@@ -148,7 +152,9 @@ account.
 ## Development
 
 The app is a Swift package in `BBIconPackage/`. What is left at the root is
-build tooling under `scripts/`.
+build tooling under `scripts/`. bb Connect pairing, sessions, the relay probe, and the
+Keychain store come from [BBConnectKit](https://github.com/gpambrozio/BBConnectKit), a
+package dependency (private for now: see above).
 
 ```bash
 npm install

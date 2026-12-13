@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 
 /// Whether bb is running on this Mac, and where its server is.

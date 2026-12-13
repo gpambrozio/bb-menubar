@@ -14,6 +14,18 @@ is the whole program and is tested without a menu bar, `BBIcon` is the `MenuBarE
 around it. What is left at the repository root is build tooling under `scripts/`, plain
 `.mjs` that nothing compiles.
 
+**bb Connect is BBConnectKit's.** Pairing (`Pairing`, `ConnectPairing`), the relay's desktop
+session (`ConnectSession`), the relay probe (`ConnectHealth`), the Keychain store of one
+pairing per handle (`KeychainPairingStore`), `HTTPClient` with its redirect-refusing
+`URLSessionHTTPClient`, and `MessageError`/`errorText` come from
+[BBConnectKit](https://github.com/gpambrozio/BBConnectKit), a remote Swift package shared with bb
+shell, pinned to an exact release (`exact: "0.2.0"`) in `BBIconPackage/Package.swift`. A fix to any of
+those goes to the kit (with its tests), a kit release is tagged, then the pin moves; bb Icon keeps no copy. The kit is **private** for now, so resolving
+the package (`swift build`, `swift test`, `npm run dist`) needs git credentials for github.com
+that can read it (`gh auth setup-git` does it). bb Icon keeps what is its own: one pairing per
+Mac on top of the kit's store (`OnePairingStore`), the design's wording where the kit names no
+app (`ConnectWording`), and the loopback proxy bypass (`DirectLoopbackHTTPClient`).
+
 ## The spec is the authority
 
 | Document | Standing |
@@ -33,7 +45,7 @@ agent can see gets tested at all.
 
 | Path under `BBIconPackage/Sources/` | Owns |
 | --- | --- |
-| `BBIconCore/ErrorText.swift` | `MessageError` and `errorText`, the one narrowing every failure path shares. |
+| `BBIconCore/Scrubbing.swift` | `scrubbing(_:from:)`: a secret (a credential, the local token) replaced by `Pairing.redacted` in failure text. `MessageError` and `errorText` are BBConnectKit's. |
 | `BBIconCore/ClockTimer.swift` | The clock-driven timer both sessions use for debounce, backoff, and polling. |
 | `BBIconCore/ResourceBundleLocator.swift` | Finding the app target's resource bundle (the tray icons) without `Bundle.module`, in a fixed order, nil when absent. |
 | `BBIconCore/Runtime/RuntimeFile.swift` | Parse `~/.bb/bb-app-runtime.json`, rewriting an IPv4 host as WHATWG's `new URL` does, and `contentsIfPresent`, the one read (nil when missing; a regular file up to a size limit, else named) both of bb's files go through. |
@@ -42,16 +54,13 @@ agent can see gets tested at all.
 | `BBIconCore/Runtime/DirectoryWatcher.swift` | Keeping the directory watch attached. |
 | `BBIconCore/Runtime/FSEventsWatch.swift` | The production watch: FSEvents with file-level events. Ported. |
 | `BBIconCore/Server/APIModels.swift` | Lenient thread and project rows. |
-| `BBIconCore/Server/HTTPClient.swift` | One HTTP round trip, injected. The production client, `RedirectRefusal`, which never follows a redirect, and `LoopbackDial`, which turns every proxy off for a loopback URL. |
+| `BBIconCore/Server/HTTPClient.swift` | `DirectLoopbackHTTPClient`, the production client: two of BBConnectKit's `URLSessionHTTPClient` (which never follows a redirect), one with every proxy off for a loopback URL (`LoopbackDial`). The `HTTPClient` protocol it is injected as is the kit's. |
 | `BBIconCore/Server/BBAPI.swift` | The paged snapshot fetch, the open-thread POST, and `BBAPIError`. |
 | `BBIconCore/Server/WebSocketTransport.swift`, `URLSessionWebSocketTransport.swift` | One WebSocket connection, injected. Ported. Its delegate refuses redirects on the upgrade, it keeps no cookies (so a `Cookie` header goes out as set), a refused upgrade is named by its HTTP status, and a loopback upgrade goes through no proxy. |
 | `BBIconCore/Server/RealtimeSession.swift` | `/ws`: an optional per-dial preparation (a remote bb's session cookie), subscribe, invalidate, debounce, re-fetch (at most once a second), a ping every 30 s and a 45 s silence timeout that drops a socket gone quiet, reconnect, and scrubbing every dial header value out of failure text. |
-| `BBIconCore/Connect/ConnectCredential.swift` | `Pairing` (validated, credential redacted from every rendering) and the `PairingStore` protocol. |
-| `BBIconCore/Connect/ConnectPairing.swift` | Parse the pasted code or JSON, redeem it at getbb.app, validate the answer, name each refusal. |
-| `BBIconCore/Connect/KeychainPairingStore.swift` | The one Keychain item. `Security` only, so it is core. |
-| `BBIconCore/Connect/ConnectHealth.swift` | The `/api/connect/servers` probe and what each answer means. |
-| `BBIconCore/Connect/ConnectSession.swift` | The relay's desktop session, minted before every remote `/ws` dial: the request, the strict check of the cookie, each failure named. |
-| `BBIconCore/Connect/PairingController.swift` | The pairing's life: the launch-time load, pair, Forget — their order, the `.pairing` row, the races between them (a stale load, a Forget during a save), the getbb.app/dashboard pointer for any pairing that is dropped, and whether one is under way. Keychain calls go through an injected executor, off the main thread. |
+| `BBIconCore/Connect/OnePairingStore.swift` | `SinglePairingStore`, the one pairing per Mac, and `OnePairingStore`, which keeps it on top of the kit's `KeychainPairingStore` (service `br.eng.gustavo.bb-menubar.connect`, account the handle): a save removes every other item first, listing them by account alone so no secret is read (`PairingStore.handles()`); 0.2.5's fixed-account item is moved before each load, and its pairing wins over every other item (0.2.5 saved it after any later version's, across a downgrade); a pairing beside any other item without it, readable or not (a damaged 0.2.5 item among them), is named (`.several`), never chosen between, and both are kept; an unreadable item alone is named. A load that removed pairings says which (`loadNamingDisplaced`), including a pairing the move saved over under the same handle when its machine id differs (another device, still listed at getbb.app), and, as maybe displaced, one it saved over that was there but could not be read (its device unknown: "may still list"); a known same machine id is silent; before a move it reads 0.2.5's item and that one destination alone (`readItem`), and no other item, so one this build may not read cannot block the move, and an ordinary launch reads the store once. |
+| `BBIconCore/Connect/ConnectWording.swift` | The design's words for the kit's failures that name bb Icon (an unreadable redeem answer, a revoked pairing, a failed desktop session, an unreadable probe answer); every other message is the kit's. |
+| `BBIconCore/Connect/PairingController.swift` | The pairing's life: the launch-time load, pair, Forget — their order, the `.pairing` row, the races between them (a stale load, a Forget during a save), the getbb.app/dashboard pointer for any pairing that is dropped (one a load removed included, through `takeLoadNotice()`, once), and whether one is under way. Keychain calls go through an injected executor, off the main thread. |
 | `BBIconCore/Store/ThreadStore.swift` | The latest snapshot, connection state, the remote server's name and the paired handle, and the error rows (`ErrorSource`; `.pairing` is a Keychain failure, owned by `PairingController`). |
 | `BBIconCore/Store/ServerConnection.swift` | Which server — this Mac's bb, else the pairing — its realtime session and API, the order of a server change, the relay probe for a failing remote, which open-thread answer may land, the local access token on a loopback bb's requests and nowhere else, asking for bb's files to be read again when a local bb fails, and scrubbing a remote credential or the local token out of every `.fetch` and `.open` row. |
 | `BBIconCore/Tray/Bucket.swift` | The bucket rule, the unread test, the running test, and bb's list order. Pure. |
@@ -110,7 +119,7 @@ into `BBIconCore` instead.
   crashed without cleaning up — and is never dialled.
 - **The bb Connect credential is a password, and so is the session cookie minted with it.**
   The credential reaches a server whose API runs commands. It lives only in memory and in
-  the one Keychain item (`br.eng.gustavo.bb-menubar.connect`) — never in a file,
+  the one Keychain item (service `br.eng.gustavo.bb-menubar.connect`, account the handle) — never in a file,
   `UserDefaults`, a log line, error text, a test failure, or a commit. `Pairing`'s
   `description`, `debugDescription`, and `Mirror` redact it, and any failure text built
   around a request that carried it is scrubbed (`scrubbing(_:from:)`). The relay's
@@ -240,7 +249,13 @@ and renders the `.icns` from `assets/generated/icon.png`. The resource bundle ho
 tray icons goes into `Contents/Resources`, where `ResourceBundleLocator` looks first, and the
 script checks every icon is there before signing: nothing uses `Bundle.module`, because
 swift-6.1's generated accessor looks only beside the `.app` and at the absolute build path,
-then calls `fatalError`, so a moved app would trap before its menu bar item existed. With no `--identity` (and no
+then calls `fatalError`, so a moved app would trap before its menu bar item existed. The
+licence of every package linked into the app (`LINKED_PACKAGES`: BBConnectKit, MIT) is copied
+from SwiftPM's checkout (in `SWIFTPM_BUILD_DIR` when that is set, as the build's is) into
+`Contents/Resources/Licenses/` and checked before signing, because
+the MIT notice must ship with every copy; the test holds that list to the packages
+`Package.swift`'s shipped targets use, so a new dependency of `BBIconCore` or `BBIcon` needs
+its licence added there. With no `--identity` (and no
 `CODESIGN_IDENTITY`) it stops there, unsigned. With one it signs, and then notarizes unless
 `--skip-notarize` is passed. The dmg and Homebrew cask are deferred; copy Paseo Icon's
 pipeline when they are wanted.
@@ -248,7 +263,8 @@ pipeline when they are wanted.
 The display name is `bb Icon`, the bundle is `BBIcon.app`, and the bundle id is
 `br.eng.gustavo.bb-menubar`. The macOS floor is 14 and lives in three places that must
 agree: `platforms` in `Package.swift`, `MIN_MACOS` in `native-bundle.mjs`, and the sentence
-in `README.md`. `native-bundle.test.mjs` holds them together.
+in `README.md`. `native-bundle.test.mjs` holds them together. BBConnectKit's own floor
+(macOS 14) must not be above it.
 
 ## Things carried over from Paseo Icon
 

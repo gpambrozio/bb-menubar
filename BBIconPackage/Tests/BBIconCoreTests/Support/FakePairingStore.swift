@@ -1,14 +1,15 @@
-import Foundation
+import BBConnectKit
 import BBIconCore
+import Foundation
 
-/// An in-memory `PairingStore` that records what was asked of it and can be
-/// told to fail, so everything above the Keychain is tested without it.
-/// `KeychainPairingStoreTests` runs the same contract against this fake and
+/// An in-memory `SinglePairingStore` that records what was asked of it and
+/// can be told to fail, so everything above the Keychain is tested without
+/// it. `OnePairingStoreTests` runs the same contract against this fake and
 /// the real store, so the two cannot drift apart.
 ///
-/// A class under a lock rather than an actor, because `PairingStore` is
-/// synchronous.
-final class FakePairingStore: PairingStore, @unchecked Sendable {
+/// A class under a lock rather than an actor, because `SinglePairingStore`
+/// is synchronous.
+final class FakePairingStore: SinglePairingStore, @unchecked Sendable {
     struct Failure: MessageError, Equatable {
         let message: String
     }
@@ -20,6 +21,8 @@ final class FakePairingStore: PairingStore, @unchecked Sendable {
     private var deleteFailure: Failure?
     private var saveCount = 0
     private var deleteCount = 0
+    private var displaced: [String] = []
+    private var maybeDisplaced: [String] = []
 
     init(_ pairing: Pairing? = nil) {
         stored = pairing
@@ -35,6 +38,25 @@ final class FakePairingStore: PairingStore, @unchecked Sendable {
     func failLoad(_ message: String?) { lock.withLock { loadFailure = message.map(Failure.init) } }
     func failSave(_ message: String?) { lock.withLock { saveFailure = message.map(Failure.init) } }
     func failDelete(_ message: String?) { lock.withLock { deleteFailure = message.map(Failure.init) } }
+    /// Makes the next successful load report `handles` as removed.
+    func displaceOnNextLoad(_ handles: [String], maybe: [String] = []) {
+        lock.withLock {
+            displaced = handles
+            maybeDisplaced = maybe
+        }
+    }
+
+    func loadNamingDisplaced() throws -> LoadedPairing {
+        let pairing = try load()
+        let (sure, maybe) = lock.withLock {
+            defer {
+                displaced = []
+                maybeDisplaced = []
+            }
+            return (displaced, maybeDisplaced)
+        }
+        return LoadedPairing(pairing: pairing, displaced: sure, maybeDisplaced: maybe)
+    }
 
     func load() throws -> Pairing? {
         try lock.withLock {

@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 
 public enum TransportFrame: Equatable, Sendable {

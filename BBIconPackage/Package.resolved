@@ -1,6 +1,15 @@
 {
-  "originHash" : "9a6f297483a99d5bd77d1ee0445bf7b72d2e1acc5ee634b12590e3123a9d7ddc",
+  "originHash" : "2bbb7210dcfd8de57e347f0c661fa16a8491d47531d7b1fc07167691a545355c",
   "pins" : [
+    {
+      "identity" : "bbconnectkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gpambrozio/BBConnectKit",
+      "state" : {
+        "revision" : "e047680642647761c67a4dfecdb8f5de925c7a74",
+        "version" : "0.2.0"
+      }
+    },
     {
       "identity" : "swift-clocks",
       "kind" : "remoteSourceControl",

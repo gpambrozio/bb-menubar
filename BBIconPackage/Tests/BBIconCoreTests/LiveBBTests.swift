@@ -1,3 +1,4 @@
+import BBConnectKit
 import Foundation
 import Testing
 @testable import BBIconCore
@@ -51,7 +52,7 @@ struct LiveBBTests {
         let store = ThreadStore()
         let connection = ServerConnection(
             store: store,
-            http: URLSessionHTTPClient(),
+            http: DirectLoopbackHTTPClient(),
             makeTransport: { URLSessionWebSocketTransport(request: $0) }
         )
         let runtimePath = runtimeFile.path
@@ -77,7 +78,7 @@ struct LiveBBTests {
     @Test("the running bb's snapshot decodes whole", .enabled(if: enabled))
     func liveSnapshotDecodes() async throws {
         let target = try Self.local()
-        let snapshot = try await BBAPI(serverURL: target.url, headers: target.headers, http: URLSessionHTTPClient()).fetchSnapshot()
+        let snapshot = try await BBAPI(serverURL: target.url, headers: target.headers, http: DirectLoopbackHTTPClient()).fetchSnapshot()
         #expect(snapshot.decodeFailures.isEmpty)
         #expect(!snapshot.truncated)
     }
@@ -102,7 +103,7 @@ struct LiveBBTests {
     func liveRefusedWithoutToken() async throws {
         let url = try Self.local().url
         await #expect(throws: BBAPIError.authenticationRequired) {
-            _ = try await BBAPI(serverURL: url, http: URLSessionHTTPClient()).fetchSnapshot()
+            _ = try await BBAPI(serverURL: url, http: DirectLoopbackHTTPClient()).fetchSnapshot()
         }
         let state = try await Self.runChain(readToken: false, timeout: .seconds(5))
         #expect(state.status != .connected)
