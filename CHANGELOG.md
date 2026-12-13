@@ -7,6 +7,36 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries describe what changed for someone running the app. Refactors, tests, and
 documentation are left to the git history.
 
+## [0.3.0] — 2026-12-12
+
+bb Icon now shares its bb Connect code with bb's other apps, through
+BBConnectKit. Your pairing with a remote bb carries over on its own, but going
+back to 0.2.x afterwards means pairing again.
+
+### Changed
+
+- The first time 0.3.0 runs, it moves your pairing with a remote bb to a new
+  place in the Keychain. Nothing to do: it keeps watching the same bb. **Going
+  back to 0.2.5 or earlier after that** finds no pairing, so you choose
+  **Connect to a remote bb…** and paste a machine code again.
+- If you went back to 0.2.5, paired again, and then updated, bb Icon watches the
+  pairing 0.2.5 made last. When that leaves an earlier device behind, it tells
+  you once, at launch, that getbb.app may still list it, with a button to remove
+  it at getbb.app/dashboard.
+- If the Keychain holds more than one pairing and bb Icon cannot tell which one
+  you meant — or holds one beside another it cannot read — the menu says so and
+  asks you to connect again, instead of picking one.
+- A Keychain failure now reads "Could not save a bb Connect pairing in the
+  Keychain: …", still naming the error code.
+- bb Icon now includes BBConnectKit's MIT licence.
+- Built on BBConnectKit 0.2.0.
+
+### Fixed
+
+- **Connect to a remote bb…** now accepts a pasted link that carries the machine
+  code (`?code=…`), not only the bare code. A code for anything other than
+  getbb.app is still refused, and the refusal now names where it points.
+
 ## [0.2.5] — 2026-12-10
 
 Keeps working when bb is set to require sign-in.
@@ -150,7 +180,8 @@ app.**
   getbb.app/dashboard until you remove it there.
 - The menu cannot be navigated with the keyboard.
 
-[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/gpambrozio/bb-menubar/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.3.0
 [0.2.5]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.5
 [0.2.4]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.4
 [0.2.3]: https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.3
