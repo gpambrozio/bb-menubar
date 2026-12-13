@@ -20,9 +20,8 @@ pairing per handle (`KeychainPairingStore`), `HTTPClient` with its redirect-refu
 `URLSessionHTTPClient`, and `MessageError`/`errorText` come from
 [BBConnectKit](https://github.com/gpambrozio/BBConnectKit), a remote Swift package shared with bb
 shell, pinned to an exact release (`exact: "0.2.0"`) in `BBIconPackage/Package.swift`. A fix to any of
-those goes to the kit (with its tests), a kit release is tagged, then the pin moves; bb Icon keeps no copy. The kit is **private** for now, so resolving
-the package (`swift build`, `swift test`, `npm run dist`) needs git credentials for github.com
-that can read it (`gh auth setup-git` does it). bb Icon keeps what is its own: one pairing per
+those goes to the kit (with its tests), a kit release is tagged, then the pin moves; bb Icon keeps no copy. The kit is public, so resolving
+the package (`swift build`, `swift test`, `npm run dist`) needs no git credentials. bb Icon keeps what is its own: one pairing per
 Mac on top of the kit's store (`OnePairingStore`), the design's wording where the kit names no
 app (`ConnectWording`), and the loopback proxy bypass (`DirectLoopbackHTTPClient`).
 
@@ -307,8 +306,8 @@ running the app. Say so plainly rather than narrating a check you did not perfor
   it from bb's sources. The answers for a revoked pairing were seen on 2026-09-30 and match
   the design's table.
 - One pairing per Mac, one server at a time. Several remote servers are deferred.
-- Releases are cut by hand. The latest, v0.2.5, is published at
-  https://github.com/gpambrozio/bb-menubar/releases/tag/v0.2.5. To cut one: tag `vX.Y.Z`
+- Releases are cut by hand. The latest, v0.3.0, is published at
+  https://github.com/gpambrozio/bb-menubar/releases/tag/v0.3.0. To cut one: tag `vX.Y.Z`
   on `main`, run `npm run dist` with the Developer ID identity, zip the app with
   `ditto -c -k --sequesterRsrc --keepParent release/native/BBIcon.app BBIcon-X.Y.Z.zip`,
   and `gh release create vX.Y.Z BBIcon-X.Y.Z.zip`. Without an identity `npm run dist`
