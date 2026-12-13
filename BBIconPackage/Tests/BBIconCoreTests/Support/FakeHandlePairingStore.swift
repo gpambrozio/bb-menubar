@@ -16,6 +16,7 @@ final class FakeHandlePairingStore: PairingStore, @unchecked Sendable {
     private var unreadable: Set<String> = []
     private var deleteFailure: Failure?
     private var readFailure: Failure?
+    private var fullReads = 0
     private var deleted: [String] = []
 
     init(_ pairings: [Pairing] = [], unreadable: [String] = []) {
@@ -34,9 +35,17 @@ final class FakeHandlePairingStore: PairingStore, @unchecked Sendable {
     func failDelete(_ message: String?) { lock.withLock { deleteFailure = message.map(Failure.init) } }
     func failRead(_ message: String?) { lock.withLock { readFailure = message.map(Failure.init) } }
 
+    /// How many times `loadAll`, which reads every item's secret, was called.
+    var loadAllCalls: Int { lock.withLock { fullReads } }
+
     func loadAll() throws -> StoredPairings {
-        if let failure = lock.withLock({ readFailure }) { throw failure }
+        if let failure = lock.withLock({ fullReads += 1; return readFailure }) { throw failure }
         return contents
+    }
+
+    /// One item's pairing, as `OnePairingStore`'s `item` reads it.
+    func pairing(handle: String) -> Pairing? {
+        lock.withLock { stored[handle] }
     }
 
     /// Accounts alone, as the Keychain lists them: never refused by

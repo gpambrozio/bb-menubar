@@ -170,12 +170,49 @@ struct OnePairingStoreTests {
     func moveOverSameHandle(storedMachine: String, expected: [String]) throws {
         let kit = FakeHandlePairingStore([try Self.pairing("mini", machineId: storedMachine)])
         let moved = try Self.pairing("mini", machineId: "m-mini-0.2.5")
-        let store = OnePairingStore(store: kit) {
-            try kit.save(moved)
-            return moved
-        }
+        let store = OnePairingStore(
+            store: kit,
+            moveOldItem: {
+                try kit.save(moved)
+                return moved
+            },
+            oldItem: { moved },
+            item: { kit.pairing(handle: $0) }
+        )
         #expect(try store.loadNamingDisplaced() == LoadedPairing(pairing: moved, displaced: expected))
         #expect(kit.contents == StoredPairings(pairings: [moved]))
+    }
+
+    /// After a downgrade the later version's item may be one this build may
+    /// not read. It is removed by handle and named; nothing reads it.
+    @Test("an item this build may not read does not stop 0.2.5's pairing from loading")
+    func moveDespiteUnreadableObsoleteItem() throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini")])
+        kit.failRead("denied")
+        let studio = try Self.pairing("studio")
+        let store = OnePairingStore(
+            store: kit,
+            moveOldItem: {
+                try kit.save(studio)
+                return studio
+            },
+            oldItem: { studio },
+            item: { handle in
+                guard handle != "mini" else { throw FakeHandlePairingStore.Failure(message: "denied") }
+                return kit.pairing(handle: handle)
+            }
+        )
+        #expect(try store.loadNamingDisplaced() == LoadedPairing(pairing: studio, displaced: ["mini"]))
+        #expect(kit.contents == StoredPairings(pairings: [studio]))
+        #expect(kit.loadAllCalls == 0)
+    }
+
+    @Test("an ordinary load reads the store once")
+    func ordinaryLoadReadsOnce() throws {
+        let kit = FakeHandlePairingStore([try Self.pairing("mini")])
+        let store = OnePairingStore(store: kit, moveOldItem: { nil }, oldItem: { nil }, item: { kit.pairing(handle: $0) })
+        #expect(try store.load() == Self.pairing("mini"))
+        #expect(kit.loadAllCalls == 1)
     }
 
     /// A move cut off after it saved, before the others were removed, leaves

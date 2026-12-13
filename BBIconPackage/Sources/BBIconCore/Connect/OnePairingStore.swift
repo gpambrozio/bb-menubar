@@ -1,5 +1,6 @@
 import BBConnectKit
 import Foundation
+import Security
 
 /// Where bb Icon's one pairing is kept between launches. Injected, so
 /// everything above it is tested without the Keychain.
@@ -85,21 +86,60 @@ public enum SinglePairingStoreError: MessageError, Equatable, Sendable {
 public struct OnePairingStore: SinglePairingStore {
     public static let service = "br.eng.gustavo.bb-menubar.connect"
 
+    /// 0.2.5's fixed account.
+    static let oldAccount = "pairing"
+
     private let store: any PairingStore
+    private let oldItem: @Sendable () throws -> Pairing?
+    private let item: @Sendable (String) throws -> Pairing?
     private let moveOldItem: @Sendable () throws -> Pairing?
 
-    /// `moveOldItem` runs before every load, and returns the pairing the old
-    /// item holds, if any.
-    public init(store: any PairingStore, moveOldItem: @escaping @Sendable () throws -> Pairing? = { nil }) {
+    /// `oldItem` reads the old item alone, without moving it: its pairing, or
+    /// nil when there is none or it does not read as one. `item` reads the
+    /// item under one handle alone, nil likewise. `moveOldItem` runs before
+    /// every load, and returns the pairing the old item holds, if any.
+    public init(
+        store: any PairingStore,
+        moveOldItem: @escaping @Sendable () throws -> Pairing? = { nil },
+        oldItem: @escaping @Sendable () throws -> Pairing? = { nil },
+        item: @escaping @Sendable (String) throws -> Pairing? = { _ in nil }
+    ) {
         self.store = store
+        self.oldItem = oldItem
+        self.item = item
         self.moveOldItem = moveOldItem
     }
 
     /// The Keychain store in `service`, moving an old fixed-account item.
     public static func keychain(service: String = OnePairingStore.service) -> OnePairingStore {
         let keychain = KeychainPairingStore(service: service)
-        return OnePairingStore(store: keychain) {
-            try keychain.migrateSingleAccountItem(service: service)
+        return OnePairingStore(
+            store: keychain,
+            moveOldItem: { try keychain.migrateSingleAccountItem(service: service) },
+            oldItem: { try readItem(service: service, account: oldAccount) },
+            item: { handle in try readItem(service: service, account: handle).flatMap { $0.handle == handle.lowercased() ? $0 : nil } }
+        )
+    }
+
+    /// One item's pairing, read alone (the file-based keychain, as
+    /// `KeychainPairingStore` without an access group): nil when there is
+    /// none or it does not read as a pairing. Only what a move needs to look
+    /// at first; every other read is the kit's.
+    static func readItem(service: String, account: String) throws -> Pairing? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        switch status {
+        // The decoder's own error is dropped: it can quote the data.
+        case errSecSuccess: return (result as? Data).flatMap { try? JSONDecoder().decode(Pairing.self, from: $0) }
+        case errSecItemNotFound: return nil
+        default: throw KeychainPairingStoreError.status(status, operation: .load)
         }
     }
 
@@ -108,22 +148,29 @@ public struct OnePairingStore: SinglePairingStore {
     }
 
     /// The pairing there is. The old item's pairing, when there is one,
-    /// is it, and every other item is removed and named as displaced. So is
-    /// a pairing the move saved over: the same handle, another device
-    /// (machine id). A copy of the same device, left by a move cut off before
-    /// it deleted the old item, is not named.
+    /// is it, and every other item is removed, by handle without being read,
+    /// and named as displaced. So is a pairing the move saved over: the same
+    /// handle, another device (machine id), read alone before the move. A
+    /// copy of the same device, left by a move cut off before it deleted the
+    /// old item, is not named, nor is one that cannot be read. No other item
+    /// is read on that path, so one this build may not read cannot stop
+    /// 0.2.5's pairing from loading. Otherwise the store is read once.
     /// Otherwise a pairing beside any other item, readable or not, is named
     /// rather than chosen between, and both are kept: dialling the wrong
     /// server is worse than asking to pair again. An unreadable item alone is
     /// named as unreadable.
     public func loadNamingDisplaced() throws -> LoadedPairing {
-        let before = try store.loadAll().pairings
+        // What the move will save over, if anything: the item under the old
+        // item's handle, unless the old item already is it.
+        let overwritten = try oldItem().flatMap { old in
+            old.handle == Self.oldAccount ? nil : (try? item(old.handle))
+        }
         if let moved = try moveOldItem() {
             var displaced = try store.handles().filter { $0 != moved.handle }
             for handle in displaced {
                 try store.delete(handle: handle)
             }
-            if let overwritten = before.first(where: { $0.handle == moved.handle }), overwritten.machineId != moved.machineId {
+            if let overwritten, overwritten.handle == moved.handle, overwritten.machineId != moved.machineId {
                 displaced.append(moved.handle)
             }
             return LoadedPairing(pairing: moved, displaced: displaced)
